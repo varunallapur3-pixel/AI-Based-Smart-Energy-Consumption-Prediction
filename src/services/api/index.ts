@@ -8,4 +8,6 @@ export * from './apiClient';
 export * from './mappers';
 export * from './healthApi';
 export * from './deviceApi';
+export * from './telemetryApi';
+export * from './aiApi';
 export * from './metricHelpers';

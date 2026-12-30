@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import List, Union
+from typing import List, Optional, Union
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = "sqlite:///./voltix.db"
     DB_ECHO: bool = False
+
+    # Optional Gateway / Hardware Ingestion Token (set via VOLTIX_GATEWAY_TOKEN env var)
+    GATEWAY_TOKEN: Optional[str] = None
 
     # CORS Origins (comma-separated string or list of origins)
     CORS_ORIGINS: Union[List[str], str] = [

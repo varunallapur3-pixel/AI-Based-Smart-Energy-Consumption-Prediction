@@ -1,12 +1,14 @@
 from datetime import datetime
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Query, Path, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Path, status
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.core.database import get_db
 from app.schemas.telemetry import (
     SourceType,
     TelemetryCreate,
     TelemetryResponse,
+    TelemetrySummaryResponse,
     SimulationResponse,
 )
 from app.services.telemetry_service import TelemetryService
@@ -33,11 +35,19 @@ router = APIRouter()
 )
 def ingest_telemetry(
     telemetry_in: TelemetryCreate,
+    x_gateway_token: Optional[str] = Header(default=None, alias="X-Gateway-Token"),
     db: Session = Depends(get_db),
 ) -> TelemetryResponse:
     """
     Ingest a new telemetry reading into the platform.
+    If VOLTIX_GATEWAY_TOKEN is configured in backend settings, PHYSICAL telemetry requires a matching X-Gateway-Token header.
     """
+    if settings.GATEWAY_TOKEN and telemetry_in.source_type == SourceType.PHYSICAL:
+        if x_gateway_token != settings.GATEWAY_TOKEN:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or missing X-Gateway-Token for physical telemetry ingestion.",
+            )
     reading = TelemetryService.ingest_telemetry(db=db, telemetry_in=telemetry_in)
     return TelemetryResponse.model_validate(reading)
 
@@ -137,6 +147,29 @@ def simulate_telemetry(
         device_id=device_id,
         generated_count=len(records),
         readings=[TelemetryResponse.model_validate(r) for r in records],
+    )
+
+
+@router.get(
+    "/summary",
+    response_model=TelemetrySummaryResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get Telemetry Summary Statistics",
+    description="Compute aggregated statistics strictly from stored telemetry readings.",
+)
+def get_telemetry_summary(
+    device_id: Optional[str] = Query(default=None),
+    source_type: Optional[SourceType] = Query(default=None),
+    start_time: Optional[datetime] = Query(default=None),
+    end_time: Optional[datetime] = Query(default=None),
+    db: Session = Depends(get_db),
+) -> TelemetrySummaryResponse:
+    return TelemetryService.get_telemetry_summary(
+        db=db,
+        device_id=device_id,
+        source_type=source_type,
+        start_time=start_time,
+        end_time=end_time,
     )
 
 

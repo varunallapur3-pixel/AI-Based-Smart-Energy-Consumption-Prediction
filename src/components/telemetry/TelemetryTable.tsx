@@ -65,9 +65,13 @@ export const TelemetryTable: React.FC<TelemetryTableProps> = ({ onOpenInspector 
                   </td>
                   <td className="py-2.5 px-3 text-secondary">{pkt.voltage.toFixed(2)}</td>
                   <td className="py-2.5 px-3 text-tertiary">{pkt.current.toFixed(3)}</td>
-                  <td className="py-2.5 px-3 text-primary font-bold">{pkt.power.toFixed(1)}</td>
-                  <td className="py-2.5 px-3 text-on-surface">{pkt.pf.toFixed(2)}</td>
-                  <td className="py-2.5 px-3 text-on-surface-variant">{pkt.freq.toFixed(2)}</td>
+                  <td className="py-2.5 px-3 text-primary font-bold">{pkt.power.toFixed(2)}</td>
+                  <td className="py-2.5 px-3 text-on-surface">
+                    {pkt.pf !== null ? pkt.pf.toFixed(2) : 'N/A (DC)'}
+                  </td>
+                  <td className="py-2.5 px-3 text-on-surface-variant">
+                    {pkt.freq !== null ? pkt.freq.toFixed(2) : 'N/A (DC)'}
+                  </td>
                   <td className="py-2.5 px-3 text-right">
                     <span
                       className={`px-2 py-0.5 rounded font-mono ${

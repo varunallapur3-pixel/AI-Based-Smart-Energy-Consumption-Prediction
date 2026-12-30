@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import {
   TelemetryReading,
   TelemetryPacket,
@@ -17,24 +17,55 @@ import {
   createInitialTelemetryPackets,
   generateNextReading,
 } from '../services/mockTelemetryService';
-import { hardwareTelemetryService } from '../services/hardwareTelemetryService';
+import {
+  hardwareTelemetryService,
+  HardwareHandshakeInfo,
+  HardwareErrorInfo,
+  ConnectionTransport,
+} from '../services/hardwareTelemetryService';
+import { telemetryApi } from '../services/api';
 import { useToast } from './ToastContext';
 
+const ZERO_READING: TelemetryReading = {
+  deviceId: 'ESP32_INA219_01',
+  sensorModel: 'INA219',
+  measurementType: 'DC',
+  sourceType: 'PHYSICAL',
+  voltage: 0,
+  current: 0,
+  power: 0,
+  apparentPower: null,
+  reactivePower: null,
+  powerFactor: null,
+  frequency: null,
+  energyToday: 0,
+  totalRunKwh: 0,
+  temperatureC: null,
+  rssiDbm: null,
+  lastUpdated: new Date().toISOString(),
+  isSimulated: false,
+};
+
 interface TelemetryContextType {
-  // Device & Mode State
   devices: DeviceNode[];
   selectedDeviceId: string;
   selectedDevice: DeviceNode;
-  streamMode: StreamMode; // Default: 'SIMULATION'
-  hardwareState: HardwareConnectionState; // Default: 'DISCONNECTED'
+  streamMode: StreamMode;
+  hardwareState: HardwareConnectionState;
+  hardwareTransport: ConnectionTransport;
   hardwareEndpoint: string;
+  handshakeInfo: HardwareHandshakeInfo | null;
+  hardwareError: HardwareErrorInfo | null;
+  lastBackendSyncTime: string | null;
+  backendSyncWarning: string | null;
+  isSerialSupported: boolean;
   isStreaming: boolean;
   isOffline: boolean;
   isLoading: boolean;
   errorState: string | null;
   timeRange: 'today' | '7d' | '30d' | 'custom';
-  
-  // Real-time Readings & Buffers
+  tariffInrPerKwh: number;
+
   reading: TelemetryReading;
   oscilloscopeBuffer: OscilloscopeBufferPoint[];
   packets: TelemetryPacket[];
@@ -42,7 +73,6 @@ interface TelemetryContextType {
   dailyTrends: DailyTrendPoint[];
   heartbeatSecAgo: number;
 
-  // Actions
   setStreamMode: (mode: StreamMode) => void;
   setSelectedDeviceId: (id: string) => void;
   syncBackendDevices: (backendNodes: DeviceNode[]) => void;
@@ -55,13 +85,13 @@ interface TelemetryContextType {
   rebootDevice: (id: string) => void;
   claimDiscoveredNode: (discovered: DiscoveredNode) => void;
   setTimeRange: (range: 'today' | '7d' | '30d' | 'custom') => void;
-  
-  // Hardware Connection Management
+  setTariffInrPerKwh: (rate: number) => void;
+
   connectHardware: (url?: string) => Promise<boolean>;
+  connectSerial: (baudRate?: number) => Promise<boolean>;
   disconnectHardware: () => void;
   simulateConnectionLost: () => void;
 
-  // State simulation toggles (for testing UI states)
   setIsOffline: (val: boolean) => void;
   setIsLoading: (val: boolean) => void;
   setErrorState: (err: string | null) => void;
@@ -79,7 +109,17 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          return parsed.map((d: DeviceNode) => ({
+            ...d,
+            powerWatts: 0,
+            voltageV: 0,
+            currentA: 0,
+            powerFactor: d.measurementType === 'DC' ? null : 0,
+            rssiDbm: 0,
+            status: 'OFFLINE' as const,
+            relayClosed: false,
+            isSimulated: false,
+          }));
         }
       }
     } catch {
@@ -87,9 +127,9 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
     return INITIAL_DEVICES;
   });
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('VIRT_NODE_01');
 
-  // Persist fleet changes to localStorage
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>(() => devices[0]?.id || 'ESP32_INA219_01');
+
   useEffect(() => {
     try {
       localStorage.setItem('voltix_device_fleet', JSON.stringify(devices));
@@ -97,352 +137,575 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
       // Ignore write errors
     }
   }, [devices]);
-  
-  // RULE 1: Set Simulation Mode as default operating mode
-  const [streamMode, setStreamModeState] = useState<StreamMode>('SIMULATION');
-  
-  // RULE 3 & 4: Proper hardware connection states (default: DISCONNECTED)
+
+  const [streamMode, setStreamModeState] = useState<StreamMode>('LIVE');
   const [hardwareState, setHardwareState] = useState<HardwareConnectionState>('DISCONNECTED');
-  const [hardwareEndpoint, setHardwareEndpoint] = useState<string>('');
-  
+  const [hardwareTransport, setHardwareTransport] = useState<ConnectionTransport>('NONE');
+  const [hardwareEndpoint, setHardwareEndpoint] = useState<string>(() =>
+    hardwareTelemetryService.getSavedEndpoint()
+  );
+  const [handshakeInfo, setHandshakeInfo] = useState<HardwareHandshakeInfo | null>(null);
+  const [hardwareError, setHardwareError] = useState<HardwareErrorInfo | null>(null);
+  const [lastBackendSyncTime, setLastBackendSyncTime] = useState<string | null>(null);
+  const [backendSyncWarning, setBackendSyncWarning] = useState<string | null>(null);
+
   const [isStreaming, setIsStreaming] = useState<boolean>(true);
   const [isOffline, setIsOffline] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorState, setErrorState] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState<'today' | '7d' | '30d' | 'custom'>('today');
-
-  const [oscilloscopeBuffer, setOscilloscopeBuffer] = useState<OscilloscopeBufferPoint[]>(
-    createInitialOscilloscopeBuffer(60)
-  );
-  const [packets, setPackets] = useState<TelemetryPacket[]>(createInitialTelemetryPackets());
-  const [subPanels] = useState<SubPanelDistribution[]>(INITIAL_SUBPANEL_DISTRIBUTION);
-  const [dailyTrends] = useState<DailyTrendPoint[]>(INITIAL_DAILY_TRENDS);
-  const [heartbeatSecAgo, setHeartbeatSecAgo] = useState<number>(1.0);
-
-  // Active Device Lookup
-  const selectedDevice = devices.find((d) => d.id === selectedDeviceId) || devices[0];
-
-  // Base reading for selected device
-  const [reading, setReading] = useState<TelemetryReading>({
-    voltage: selectedDevice.voltageV,
-    current: selectedDevice.currentA,
-    power: selectedDevice.powerWatts,
-    apparentPower: +(selectedDevice.voltageV * selectedDevice.currentA).toFixed(1),
-    reactivePower: 189.2,
-    powerFactor: selectedDevice.powerFactor,
-    frequency: 50.02,
-    energyToday: 14.852,
-    totalRunKwh: 344.20,
-    temperatureC: 34.2,
-    rssiDbm: selectedDevice.rssiDbm,
-    lastUpdated: new Date().toISOString(),
-    isSimulated: true, // Marked as simulated
+  const [tariffInrPerKwh, setTariffInrPerKwh] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('voltix_tariff_inr');
+      const parsed = raw ? Number(raw) : 7.5;
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 7.5;
+    } catch {
+      return 7.5;
+    }
   });
 
-  // Listen to hardware telemetry service state changes
+  const [oscilloscopeBuffer, setOscilloscopeBuffer] = useState<OscilloscopeBufferPoint[]>(() =>
+    createInitialOscilloscopeBuffer(60)
+  );
+  const [packets, setPackets] = useState<TelemetryPacket[]>(() => createInitialTelemetryPackets());
+  const [subPanels] = useState<SubPanelDistribution[]>(INITIAL_SUBPANEL_DISTRIBUTION);
+  const [dailyTrends] = useState<DailyTrendPoint[]>(INITIAL_DAILY_TRENDS);
+  const [heartbeatSecAgo, setHeartbeatSecAgo] = useState<number>(0);
+
+  const selectedDevice = devices.find((d) => d.id === selectedDeviceId) || devices[0];
+  const [reading, setReading] = useState<TelemetryReading>(ZERO_READING);
+
+  const lastPersistMsRef = useRef<number>(0);
+
+  // 1. Auto-detect ESP32 over USB Serial (and saved WebSocket if configured)
   useEffect(() => {
-    const unsub = hardwareTelemetryService.onConnectionChange((state, info) => {
+    const cleanupSerial = hardwareTelemetryService.initAutoDetection(115200);
+    const savedWs = hardwareTelemetryService.getSavedEndpoint();
+    if (savedWs) {
+      void hardwareTelemetryService.connect(savedWs);
+    }
+    return cleanupSerial;
+  }, []);
+
+  // 2. Listen to hardware connection state, handshake, and error callbacks
+  useEffect(() => {
+    const unsubConn = hardwareTelemetryService.onConnectionChange((state, info) => {
       setHardwareState(state);
+      setHardwareTransport(hardwareTelemetryService.getTransport());
+
+      if (state === 'CONNECTED') {
+        // Physical hardware takes priority over simulation
+        setStreamModeState('LIVE');
+      }
+
+      if (state === 'DISCONNECTED' || state === 'CONNECTION_LOST') {
+        if (state === 'DISCONNECTED') {
+          setHandshakeInfo(null);
+        }
+        setReading((prev) => (prev.isSimulated ? prev : ZERO_READING));
+        setDevices((prev) =>
+          prev.map((d) =>
+            d.isSimulated
+              ? d
+              : {
+                  ...d,
+                  powerWatts: 0,
+                  voltageV: 0,
+                  currentA: 0,
+                  powerFactor: d.measurementType === 'DC' ? null : 0,
+                  rssiDbm: 0,
+                  status: 'OFFLINE',
+                  relayClosed: false,
+                }
+          )
+        );
+      }
+
       if (info) {
         if (state === 'CONNECTED') {
           showToast(info, 'check_circle', 'success');
         } else if (state === 'CONNECTION_LOST') {
           showToast(info, 'wifi_off', 'error');
-        } else if (state === 'DISCONNECTED') {
-          // Normal state, only notify if user attempted action
         }
       }
     });
-    return unsub;
+
+    const unsubHs = hardwareTelemetryService.onHandshake((hs) => {
+      setHandshakeInfo(hs);
+      if (hs.sensorDetected) {
+        setHardwareError(null);
+      }
+    });
+
+    const unsubErr = hardwareTelemetryService.onError((err) => {
+      setHardwareError(err);
+      showToast(`${err.code}: ${err.message}`, 'error', 'error');
+    });
+
+    return () => {
+      unsubConn();
+      unsubHs();
+      unsubErr();
+    };
   }, [showToast]);
 
-  // When selected device changes, sync readings
+  // 3. Receive live telemetry frames from connected ESP32
   useEffect(() => {
-    setReading((prev) => ({
-      ...prev,
-      voltage: selectedDevice.voltageV,
-      current: selectedDevice.currentA,
-      power: selectedDevice.powerWatts,
-      powerFactor: selectedDevice.powerFactor,
-      rssiDbm: selectedDevice.rssiDbm,
-      isSimulated: hardwareState !== 'CONNECTED',
-    }));
-  }, [selectedDeviceId, selectedDevice, hardwareState]);
+    const unsub = hardwareTelemetryService.onTelemetry((payload) => {
+      if (!isStreaming) return;
 
-  // Main Telemetry Polling Loop (Realistic Simulated Readings)
-  useEffect(() => {
-    if (!isStreaming || isOffline) return;
+      const now = new Date();
+      const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}.${String(now.getMilliseconds()).padStart(3, '0')}`;
 
-    const interval = setInterval(() => {
-      setHeartbeatSecAgo(+(Math.random() * 0.4 + 0.8).toFixed(1));
+      setHeartbeatSecAgo(0);
+      setHardwareError(null);
+      setStreamModeState('LIVE');
+
+      const isDc = payload.measurement_type === 'DC';
 
       setReading((prev) => {
-        // If not connected to genuine hardware, always generate simulated reading
-        const next = generateNextReading(prev, true, !isStreaming);
+        const energyDelta = payload.p_active / (3600 * 1000);
+        const energyToday =
+          payload.energy_kwh > 0
+            ? +payload.energy_kwh.toFixed(6)
+            : +(prev.energyToday + energyDelta).toFixed(6);
 
-        // Schedule secondary state updates asynchronously outside the pure reducer
-        setTimeout(() => {
-          setOscilloscopeBuffer((prevBuf) => {
-            const nextBuf = [...prevBuf.slice(1)];
-            nextBuf.push({
-              timeOffset: 0,
-              power: next.power,
-              voltage: next.voltage,
-            });
-            return nextBuf.map((pt, idx) => ({
-              ...pt,
-              timeOffset: -(nextBuf.length - 1 - idx),
-            }));
+        return {
+          deviceId: payload.node_id,
+          sensorModel: payload.sensor_model,
+          measurementType: payload.measurement_type,
+          sourceType: 'PHYSICAL',
+          voltage: +payload.v_rms.toFixed(3),
+          current: +payload.i_rms.toFixed(4),
+          power: +payload.p_active.toFixed(3),
+          apparentPower: isDc ? null : +(payload.p_apparent ?? payload.v_rms * payload.i_rms).toFixed(2),
+          reactivePower: isDc ? null : +(payload.p_reactive ?? 0).toFixed(2),
+          powerFactor: isDc || payload.pf === null ? null : +payload.pf.toFixed(3),
+          frequency: isDc || payload.frequency === null ? null : +payload.frequency.toFixed(2),
+          energyToday,
+          totalRunKwh: +(prev.totalRunKwh + energyDelta).toFixed(6),
+          temperatureC: payload.temp_c !== null ? +payload.temp_c.toFixed(1) : null,
+          rssiDbm: payload.wifi_rssi !== null ? Math.round(payload.wifi_rssi) : null,
+          sequenceId: payload.sequence_id,
+          lastUpdated: now.toISOString(),
+          isSimulated: false,
+        };
+      });
+
+      setOscilloscopeBuffer((prevBuf) => {
+        const nextBuf = [...prevBuf.slice(1)];
+        nextBuf.push({
+          timeOffset: 0,
+          power: +payload.p_active.toFixed(3),
+          voltage: +payload.v_rms.toFixed(3),
+        });
+        return nextBuf.map((pt, idx) => ({
+          ...pt,
+          timeOffset: -(nextBuf.length - 1 - idx),
+        }));
+      });
+
+      setPackets((prevPackets) => {
+        const newPacket: TelemetryPacket = {
+          id: `pkt_hw_${Date.now()}_${payload.sequence_id}`,
+          deviceId: payload.node_id,
+          sensorModel: payload.sensor_model,
+          measurementType: payload.measurement_type,
+          timestamp: timeStr,
+          voltage: +payload.v_rms.toFixed(3),
+          current: +payload.i_rms.toFixed(4),
+          power: +payload.p_active.toFixed(3),
+          energyKwh: payload.energy_kwh,
+          pf: isDc || payload.pf === null ? null : +payload.pf.toFixed(3),
+          freq: isDc || payload.frequency === null ? null : +payload.frequency.toFixed(2),
+          rssiDbm: payload.wifi_rssi,
+          sequenceId: payload.sequence_id,
+          status: payload.v_rms > (isDc ? 6.0 : 253) ? 'WARNING' : 'VALID',
+          source: 'HARDWARE',
+        };
+        return [newPacket, ...prevPackets.slice(0, 19)];
+      });
+
+      setDevices((prevDevs) => {
+        const targetId = payload.node_id || selectedDeviceId;
+        const exists = prevDevs.some((d) => d.id === targetId);
+        if (!exists) {
+          const newNode: DeviceNode = {
+            id: targetId,
+            name: `${payload.sensor_model} (${targetId})`,
+            mac: hardwareTelemetryService.getLastHandshake()?.mac || '--',
+            ip:
+              hardwareTelemetryService.getLastHandshake()?.ip ||
+              (hardwareTelemetryService.getTransport() === 'USB_SERIAL' ? 'USB Serial' : 'Wi-Fi'),
+            hwModel: `ESP32 + ${payload.sensor_model}`,
+            sensorInterface: `${payload.sensor_model} (${payload.measurement_type})`,
+            sensorTypeKey: isDc ? 'ina219' : 'pzem',
+            measurementType: payload.measurement_type,
+            location: 'Connected Hardware',
+            subLocation: 'Live Feed',
+            phase: isDc ? 'DC' : 'PH-A',
+            status: 'ONLINE',
+            isSimulated: false,
+            powerWatts: +payload.p_active.toFixed(3),
+            voltageV: +payload.v_rms.toFixed(3),
+            currentA: +payload.i_rms.toFixed(4),
+            powerFactor: isDc || payload.pf === null ? null : +payload.pf.toFixed(2),
+            rssiDbm: payload.wifi_rssi !== null ? Math.round(payload.wifi_rssi) : 0,
+            relayClosed: payload.relay_state,
+            lastSeenSecAgo: 0,
+            firmwareVersion: payload.firmware_version || 'ESP32',
+          };
+          return [...prevDevs, newNode];
+        }
+
+        return prevDevs.map((dev) =>
+          dev.id === targetId
+            ? {
+                ...dev,
+                status: 'ONLINE',
+                isSimulated: false,
+                measurementType: payload.measurement_type,
+                sensorInterface: `${payload.sensor_model} (${payload.measurement_type})`,
+                powerWatts: +payload.p_active.toFixed(3),
+                voltageV: +payload.v_rms.toFixed(3),
+                currentA: +payload.i_rms.toFixed(4),
+                powerFactor: isDc || payload.pf === null ? null : +payload.pf.toFixed(2),
+                rssiDbm: payload.wifi_rssi !== null ? Math.round(payload.wifi_rssi) : dev.rssiDbm,
+                relayClosed: payload.relay_state,
+                lastSeenSecAgo: 0,
+                firmwareVersion: payload.firmware_version || dev.firmwareVersion,
+              }
+            : dev
+        );
+      });
+
+      // Persist genuine physical telemetry to FastAPI backend (throttled to <= 1 req/sec)
+      const nowMs = Date.now();
+      if (nowMs - lastPersistMsRef.current >= 1000) {
+        lastPersistMsRef.current = nowMs;
+        void telemetryApi
+          .ingestTelemetry({
+            device_id: payload.node_id,
+            voltage_v: payload.v_rms,
+            current_a: payload.i_rms,
+            power_w: payload.p_active,
+            power_factor: isDc ? null : payload.pf,
+            frequency_hz: isDc ? null : payload.frequency,
+            energy_kwh: payload.energy_kwh,
+            sensor_model: payload.sensor_model,
+            measurement_type: payload.measurement_type,
+            sequence_id: payload.sequence_id,
+            rssi_dbm: payload.wifi_rssi !== null ? Math.round(payload.wifi_rssi) : null,
+            source_type: 'PHYSICAL',
+            timestamp: now.toISOString(),
+          })
+          .then(() => {
+            setLastBackendSyncTime(now.toISOString());
+            setBackendSyncWarning(null);
+          })
+          .catch((err: unknown) => {
+            const msg = err instanceof Error ? err.message : 'Backend sync failed';
+            setBackendSyncWarning(msg);
           });
+      }
+    });
 
-          // Update FIFO packet table
-          const now = new Date();
-          const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}.${String(now.getMilliseconds()).padStart(3, '0')}`;
-          
-          setPackets((prevPackets) => {
-            const newPacket: TelemetryPacket = {
-              id: `pkt_sim_${Date.now()}`,
-              timestamp: timeStr,
-              voltage: next.voltage,
-              current: next.current,
-              power: next.power,
-              pf: next.powerFactor,
-              freq: next.frequency,
-              status: next.power > 2000 ? 'WARNING' : 'VALID',
-              source: hardwareState === 'CONNECTED' ? 'HARDWARE' : 'SIMULATED',
-            };
-            return [newPacket, ...prevPackets.slice(0, 7)];
-          });
+    return unsub;
+  }, [isStreaming, selectedDeviceId]);
 
-          // Update devices simulated live values
-          setDevices((prevDevs) =>
-            prevDevs.map((dev) =>
-              dev.id === selectedDeviceId
-                ? {
-                    ...dev,
-                    powerWatts: next.power,
-                    voltageV: next.voltage,
-                    currentA: next.current,
-                    powerFactor: next.powerFactor,
-                    lastSeenSecAgo: 0.2,
-                  }
-                : dev
-            )
-          );
-        }, 0);
+  // 4. Simulation loop: ONLY runs when streamMode === 'SIMULATION' AND physical hardware is NOT connected
+  useEffect(() => {
+    if (streamMode !== 'SIMULATION' || hardwareState === 'CONNECTED' || !isStreaming) {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      setReading((prev) => {
+        const next = generateNextReading(prev, true, false);
+        const now = new Date();
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}.${String(now.getMilliseconds()).padStart(3, '0')}`;
+
+        setOscilloscopeBuffer((prevBuf) => {
+          const nextBuf = [...prevBuf.slice(1)];
+          nextBuf.push({ timeOffset: 0, power: next.power, voltage: next.voltage });
+          return nextBuf.map((pt, idx) => ({ ...pt, timeOffset: -(nextBuf.length - 1 - idx) }));
+        });
+
+        setPackets((prevPackets) => [
+          {
+            id: `pkt_sim_${Date.now()}`,
+            deviceId: next.deviceId,
+            sensorModel: next.sensorModel,
+            measurementType: next.measurementType,
+            timestamp: timeStr,
+            voltage: next.voltage,
+            current: next.current,
+            power: next.power,
+            energyKwh: next.energyToday,
+            pf: next.powerFactor,
+            freq: next.frequency,
+            status: 'VALID',
+            source: 'SIMULATED',
+          },
+          ...prevPackets.slice(0, 19),
+        ]);
 
         return next;
       });
     }, 1000);
 
-    return () => clearInterval(interval);
-  }, [isStreaming, isOffline, selectedDeviceId, hardwareState]);
+    return () => window.clearInterval(interval);
+  }, [streamMode, hardwareState, isStreaming]);
 
-  // Actions
-  const setStreamMode = useCallback((mode: StreamMode) => {
-    setStreamModeState(mode);
-    if (mode === 'LIVE' && hardwareState !== 'CONNECTED') {
-      showToast('Live mode requires physical ESP32 connection. Hardware is currently DISCONNECTED. Retaining simulation.', 'info', 'warning');
+  // 5. Update heartbeat counter when connected
+  useEffect(() => {
+    if (hardwareState !== 'CONNECTED') {
+      setHeartbeatSecAgo(0);
+      return;
     }
-  }, [hardwareState, showToast]);
+    const timer = window.setInterval(() => {
+      const last = hardwareTelemetryService.getLastTelemetryTime();
+      if (last > 0) {
+        setHeartbeatSecAgo(+((Date.now() - last) / 1000).toFixed(1));
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hardwareState]);
 
-  const connectHardware = useCallback(async (url?: string): Promise<boolean> => {
-    const targetUrl = (url !== undefined ? url : hardwareEndpoint).trim();
-    if (!targetUrl) {
-      showToast('Please specify a WebSocket endpoint URL (e.g. ws://192.168.1.50:8080/pzem)', 'warning', 'warning');
-      return false;
-    }
-    setHardwareEndpoint(targetUrl);
-    setHardwareState('CONNECTING');
-    showToast(`Attempting WebSocket handshake with ${targetUrl}...`, 'sync', 'info');
+  const setStreamMode = useCallback(
+    (mode: StreamMode) => {
+      if (mode === 'SIMULATION' && hardwareState === 'CONNECTED') {
+        showToast(
+          'Disconnect physical ESP32 hardware first before switching to Simulation Mode.',
+          'warning',
+          'warning'
+        );
+        return;
+      }
+      setStreamModeState(mode);
+      if (mode === 'LIVE' && hardwareState !== 'CONNECTED') {
+        setReading(ZERO_READING);
+      }
+    },
+    [hardwareState, showToast]
+  );
 
-    const success = await hardwareTelemetryService.connect(targetUrl);
-    if (success) {
-      setHardwareState('CONNECTED');
-      setStreamModeState('LIVE');
-      showToast('Genuine physical ESP32 connected and verified!', 'verified', 'success');
-      return true;
-    } else {
-      setHardwareState('DISCONNECTED');
-      showToast('Physical ESP32 unreachable. Remaining in high-fidelity SIMULATION mode.', 'wifi_off', 'warning');
-      return false;
-    }
-  }, [hardwareEndpoint, showToast]);
+  const connectHardware = useCallback(
+    async (url?: string): Promise<boolean> => {
+      const targetUrl = (url !== undefined ? url : hardwareEndpoint).trim();
+      if (!targetUrl) {
+        showToast('Please enter your ESP32 WebSocket URL (e.g. ws://192.168.1.50:81)', 'warning', 'warning');
+        return false;
+      }
+      setHardwareEndpoint(targetUrl);
+      const success = await hardwareTelemetryService.connect(targetUrl);
+      if (!success) {
+        showToast('Could not connect to ESP32 WebSocket. Check IP, port 81, and mixed-content rules.', 'wifi_off', 'error');
+      }
+      return success;
+    },
+    [hardwareEndpoint, showToast]
+  );
+
+  const connectSerial = useCallback(async (baudRate = 115200): Promise<boolean> => {
+    return hardwareTelemetryService.connectSerial(baudRate);
+  }, []);
 
   const disconnectHardware = useCallback(() => {
     hardwareTelemetryService.disconnect();
-    setHardwareState('DISCONNECTED');
-    setStreamModeState('SIMULATION');
-    showToast('Hardware link disconnected. Operating in SIMULATION mode.', 'link_off', 'info');
+    setReading(ZERO_READING);
+    showToast('ESP32 disconnected', 'link_off', 'info');
   }, [showToast]);
 
   const simulateConnectionLost = useCallback(() => {
     setHardwareState('CONNECTION_LOST');
-    showToast('Simulated connection lost event triggered.', 'signal_cellular_connected_no_internet_0_bar', 'error');
-  }, [showToast]);
+    setReading(ZERO_READING);
+  }, []);
 
   const toggleStreaming = useCallback(() => {
     setIsStreaming((prev) => {
       const next = !prev;
-      showToast(next ? 'Simulated telemetry stream resumed' : 'Stream buffer paused', next ? 'play_arrow' : 'pause', 'info');
+      showToast(next ? 'Live stream resumed' : 'Live stream paused', next ? 'play_arrow' : 'pause', 'info');
       return next;
     });
   }, [showToast]);
 
   const clearBuffer = useCallback(() => {
-    setOscilloscopeBuffer((prev) =>
-      prev.map((pt) => ({ ...pt, power: 575, voltage: 230 }))
-    );
-    showToast('Oscilloscope sample buffer cleared', 'delete_sweep', 'info');
+    setOscilloscopeBuffer(createInitialOscilloscopeBuffer(60));
+    setPackets([]);
+    showToast('Waveform buffer cleared', 'delete_sweep', 'info');
   }, [showToast]);
 
-  const zeroCalibrate = useCallback(async (nodeId = selectedDeviceId) => {
-    if (hardwareState === 'CONNECTED') {
-      hardwareTelemetryService.sendCommand('ZERO_CALIBRATE', nodeId);
-      showToast(`Dispatched genuine zero-calibrate command to ${nodeId}`, 'tune', 'info');
-    } else {
-      showToast(`[SIMULATION] Simulated CT Zero-Offset calibration triggered for ${nodeId}...`, 'tune', 'info');
-      await new Promise((res) => setTimeout(res, 1000));
-      showToast(`[SIMULATION] Zero calibration complete. Virtual offset saved for ${nodeId}`, 'check_circle', 'success');
-    }
-  }, [selectedDeviceId, hardwareState, showToast]);
+  const zeroCalibrate = useCallback(
+    async (nodeId = selectedDeviceId) => {
+      if (hardwareState === 'CONNECTED') {
+        hardwareTelemetryService.sendCommand('ZERO_CALIBRATE', nodeId);
+        showToast(`Zero-calibrate command sent to ${nodeId}`, 'tune', 'info');
+      } else {
+        showToast('Connect your ESP32 first to calibrate.', 'info', 'warning');
+      }
+    },
+    [selectedDeviceId, hardwareState, showToast]
+  );
 
   const triggerRelayTripTest = useCallback(() => {
     if (hardwareState === 'CONNECTED') {
       hardwareTelemetryService.sendCommand('TRIP_RELAY', selectedDeviceId);
-      showToast(`Dispatched physical relay trip command to ${selectedDeviceId}`, 'gavel', 'warning');
+      showToast(`Relay trip command sent to ${selectedDeviceId}`, 'gavel', 'warning');
     } else {
-      showToast('[SIMULATION] Virtual breaker trip test simulated. Virtual Opto-Relay GPIO 26 toggled.', 'gavel', 'warning');
+      showToast('Connect your ESP32 first to control the relay.', 'info', 'warning');
     }
   }, [selectedDeviceId, hardwareState, showToast]);
 
-  const registerDevice = useCallback((input: ProvisionFormInput) => {
-    const nextIndex = devices.length + 1;
-    const newId = input.hwId || `VIRT_NODE_0${nextIndex}`;
-    const newDevice: DeviceNode = {
-      id: newId,
-      name: `${input.friendlyName} (Simulated)`,
-      mac: `VIRT-MAC-${Math.floor(Math.random() * 8999 + 1000)}`,
-      ip: `VIRT-BUS-${Math.floor(Math.random() * 899 + 100)}`,
-      hwModel: `Virtual Node [${input.sensorType === 'pzem' ? 'PZEM Emulation' : 'ADS1115 CT Emulation'}]`,
-      sensorInterface: input.sensorType === 'pzem' ? 'PZEM-004T v3.0 UART (Synthetic)' : 'CT Clamp + ADS1115 (Synthetic)',
-      sensorTypeKey: input.sensorType,
-      location: input.location || 'Virtual Facility Bay',
-      subLocation: 'Auxiliary Simulated Bus',
-      phase: (input.phase as any) || 'PH-A',
-      status: 'STANDBY',
-      isSimulated: true, // Always virtual/simulated until genuine physical connection
-      powerWatts: 420.0,
-      voltageV: 230.1,
-      currentA: 1.82,
-      powerFactor: 0.96,
-      rssiDbm: -56,
-      relayClosed: true,
-      lastSeenSecAgo: 0.1,
-      firmwareVersion: 'v2.1.4-sim',
-    };
+  const registerDevice = useCallback(
+    (input: ProvisionFormInput) => {
+      const nextIndex = devices.length + 1;
+      const newId = input.hwId || `ESP32_INA219_0${nextIndex}`;
+      const isDc = input.sensorType === 'ina219';
+      const newDevice: DeviceNode = {
+        id: newId,
+        name: input.friendlyName,
+        mac: '--',
+        ip: '--',
+        hwModel: isDc ? 'ESP32 + INA219' : 'ESP32 Energy Monitor',
+        sensorInterface: isDc ? 'INA219 I2C DC Sensor' : input.sensorType,
+        sensorTypeKey: input.sensorType,
+        measurementType: isDc ? 'DC' : 'AC',
+        location: input.location || 'Lab Bench A',
+        subLocation: 'Prototype',
+        phase: isDc ? 'DC' : ((input.phase as DeviceNode['phase']) || 'PH-A'),
+        status: 'OFFLINE',
+        isSimulated: input.fallbackToDemo,
+        powerWatts: 0,
+        voltageV: 0,
+        currentA: 0,
+        powerFactor: isDc ? null : 0,
+        rssiDbm: 0,
+        relayClosed: false,
+        lastSeenSecAgo: 0,
+        firmwareVersion: '--',
+      };
 
-    setDevices((prev) => [...prev, newDevice]);
-    showToast(`Virtual Node ${newId} registered in simulation fleet!`, 'verified', 'success');
-  }, [devices.length, showToast]);
+      setDevices((prev) => [...prev, newDevice]);
+      showToast(`Device ${newId} added`, 'verified', 'success');
+    },
+    [devices.length, showToast]
+  );
 
-  const syncBackendDevices = useCallback((backendNodes: DeviceNode[]) => {
-    setDevices((prevFleet) => {
-      if (!backendNodes || backendNodes.length === 0) {
-        return prevFleet;
-      }
-      const merged = backendNodes.map((bNode) => {
-        const existing = prevFleet.find((p) => p.id === bNode.id);
-        if (existing) {
-          return {
-            ...bNode,
-            powerWatts: existing.powerWatts || bNode.powerWatts,
-            voltageV: existing.voltageV || bNode.voltageV,
-            currentA: existing.currentA || bNode.currentA,
-            powerFactor: existing.powerFactor || bNode.powerFactor,
-            phase: existing.phase || bNode.phase,
-            subLocation: existing.subLocation || bNode.subLocation,
-            rssiDbm: existing.rssiDbm || bNode.rssiDbm,
-            relayClosed: existing.relayClosed ?? bNode.relayClosed,
-            sensorTypeKey: existing.sensorTypeKey || bNode.sensorTypeKey,
-          };
+  const syncBackendDevices = useCallback(
+    (backendNodes: DeviceNode[]) => {
+      setDevices((prevFleet) => {
+        if (!backendNodes || backendNodes.length === 0) {
+          return prevFleet;
         }
-        return bNode;
+        const merged = backendNodes.map((bNode) => {
+          const existing = prevFleet.find((p) => p.id === bNode.id);
+          return existing && existing.status === 'ONLINE' && hardwareState === 'CONNECTED'
+            ? { ...bNode, ...existing }
+            : bNode;
+        });
+        if (!merged.some((d) => d.id === selectedDeviceId) && merged.length > 0) {
+          setSelectedDeviceId(merged[0].id);
+        }
+        return merged;
       });
+    },
+    [selectedDeviceId, hardwareState]
+  );
 
-      if (!merged.some((d) => d.id === selectedDeviceId) && merged.length > 0) {
-        setSelectedDeviceId(merged[0].id);
-      }
-      return merged;
-    });
-  }, [selectedDeviceId]);
-
-  const deregisterDevice = useCallback((id: string) => {
-    setDevices((prev) => {
-      const remaining = prev.filter((d) => d.id !== id);
-      if (selectedDeviceId === id && remaining.length > 0) {
-        setSelectedDeviceId(remaining[0].id);
-      }
-      return remaining;
-    });
-    showToast(`Virtual Node ${id} removed from simulation fleet`, 'delete', 'warning');
-  }, [selectedDeviceId, showToast]);
-
-  const rebootDevice = useCallback((id: string) => {
-    if (hardwareState === 'CONNECTED') {
-      hardwareTelemetryService.sendCommand('REBOOT', id);
-      showToast(`Reboot command sent to physical ESP32 node ${id}`, 'restart_alt', 'info');
-    } else {
-      showToast(`[SIMULATION] Simulated remote reboot command executed for ${id}`, 'restart_alt', 'info');
-    }
-  }, [hardwareState, showToast]);
-
-  const claimDiscoveredNode = useCallback((discovered: DiscoveredNode) => {
-    const nextIndex = devices.length + 1;
-    const newId = `VIRT_NODE_0${nextIndex}`;
-    const claimedDevice: DeviceNode = {
-      id: newId,
-      name: `${discovered.model} [Simulated]`,
-      mac: discovered.mac,
-      ip: discovered.ip,
-      hwModel: `${discovered.model} (Emulated)`,
-      sensorInterface: 'ADS1115 + 100A CT Clamp (Synthetic)',
-      sensorTypeKey: discovered.sensorType,
-      location: 'Virtual Test Bay 02',
-      subLocation: 'Simulated Feeder B',
-      phase: 'PH-B',
-      status: 'STANDBY',
-      isSimulated: true,
-      powerWatts: 380.0,
-      voltageV: 230.0,
-      currentA: 1.65,
-      powerFactor: 0.97,
-      rssiDbm: discovered.rssiDbm,
-      relayClosed: true,
-      lastSeenSecAgo: 0.2,
-      firmwareVersion: 'v2.1.4-sim',
-    };
-
-    setDevices((prev) => [...prev, claimedDevice]);
-    showToast(`Added Virtual Node ${newId} (${discovered.model}) to simulation fleet!`, 'add_circle', 'success');
-  }, [devices.length, showToast]);
-
-  const toggleDeviceRelay = useCallback((id: string) => {
-    setDevices((prev) =>
-      prev.map((d) => {
-        if (d.id === id) {
-          const nextRelay = !d.relayClosed;
-          showToast(
-            `Virtual Relay for ${id} ${nextRelay ? 'CLOSED (Simulated Load On)' : 'OPEN (Simulated Load Tripped)'}`,
-            'power_settings_new',
-            nextRelay ? 'success' : 'warning'
-          );
-          return { ...d, relayClosed: nextRelay };
+  const deregisterDevice = useCallback(
+    (id: string) => {
+      setDevices((prev) => {
+        const remaining = prev.filter((d) => d.id !== id);
+        if (selectedDeviceId === id && remaining.length > 0) {
+          setSelectedDeviceId(remaining[0].id);
         }
-        return d;
-      })
-    );
-  }, [showToast]);
+        return remaining;
+      });
+      showToast(`Device ${id} removed`, 'delete', 'warning');
+    },
+    [selectedDeviceId, showToast]
+  );
+
+  const rebootDevice = useCallback(
+    (id: string) => {
+      if (hardwareState === 'CONNECTED') {
+        hardwareTelemetryService.sendCommand('REBOOT', id);
+        showToast(`Reboot command sent to ${id}`, 'restart_alt', 'info');
+      } else {
+        showToast('Connect your ESP32 first to reboot.', 'info', 'warning');
+      }
+    },
+    [hardwareState, showToast]
+  );
+
+  const claimDiscoveredNode = useCallback(
+    (discovered: DiscoveredNode) => {
+      const nextIndex = devices.length + 1;
+      const newId = `ESP32_NODE_0${nextIndex}`;
+      const isDc = discovered.sensorType === 'ina219';
+      const claimedDevice: DeviceNode = {
+        id: newId,
+        name: discovered.model,
+        mac: discovered.mac,
+        ip: discovered.ip,
+        hwModel: discovered.model,
+        sensorInterface: isDc ? 'INA219 I2C DC Sensor' : 'ESP32 Sensor',
+        sensorTypeKey: discovered.sensorType,
+        measurementType: isDc ? 'DC' : 'AC',
+        location: 'Local Network',
+        subLocation: 'Panel',
+        phase: isDc ? 'DC' : 'PH-A',
+        status: 'OFFLINE',
+        isSimulated: false,
+        powerWatts: 0,
+        voltageV: 0,
+        currentA: 0,
+        powerFactor: isDc ? null : 0,
+        rssiDbm: 0,
+        relayClosed: false,
+        lastSeenSecAgo: 0,
+        firmwareVersion: '--',
+      };
+
+      setDevices((prev) => [...prev, claimedDevice]);
+      showToast(`Added ${newId}`, 'add_circle', 'success');
+    },
+    [devices.length, showToast]
+  );
+
+  const toggleDeviceRelay = useCallback(
+    (id: string) => {
+      setDevices((prev) =>
+        prev.map((d) => {
+          if (d.id === id) {
+            const nextRelay = !d.relayClosed;
+            if (hardwareState === 'CONNECTED') {
+              hardwareTelemetryService.sendCommand(nextRelay ? 'CLOSE_RELAY' : 'TRIP_RELAY', id);
+            }
+            showToast(
+              `${d.name} turned ${nextRelay ? 'On' : 'Off'}`,
+              'power_settings_new',
+              nextRelay ? 'success' : 'warning'
+            );
+            return { ...d, relayClosed: nextRelay };
+          }
+          return d;
+        })
+      );
+    },
+    [hardwareState, showToast]
+  );
+
+  const updateTariff = useCallback((rate: number) => {
+    const valid = Number.isFinite(rate) && rate > 0 ? rate : 7.5;
+    setTariffInrPerKwh(valid);
+    try {
+      localStorage.setItem('voltix_tariff_inr', String(valid));
+    } catch {
+      // Ignore
+    }
+  }, []);
 
   return (
     <TelemetryContext.Provider
@@ -452,12 +715,19 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
         selectedDevice,
         streamMode,
         hardwareState,
+        hardwareTransport,
         hardwareEndpoint,
+        handshakeInfo,
+        hardwareError,
+        lastBackendSyncTime,
+        backendSyncWarning,
+        isSerialSupported: hardwareTelemetryService.isSerialSupported(),
         isStreaming,
         isOffline,
         isLoading,
         errorState,
         timeRange,
+        tariffInrPerKwh,
         reading,
         oscilloscopeBuffer,
         packets,
@@ -476,7 +746,9 @@ export const TelemetryProvider: React.FC<{ children: ReactNode }> = ({ children 
         rebootDevice,
         claimDiscoveredNode,
         setTimeRange,
+        setTariffInrPerKwh: updateTariff,
         connectHardware,
+        connectSerial,
         disconnectHardware,
         simulateConnectionLost,
         setIsOffline,

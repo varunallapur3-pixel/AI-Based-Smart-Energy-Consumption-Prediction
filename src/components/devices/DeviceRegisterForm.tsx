@@ -14,9 +14,9 @@ interface DeviceRegisterFormProps {
 }
 
 export const DeviceRegisterForm: React.FC<DeviceRegisterFormProps> = ({
-  initialHwId = 'VIRT_NODE_05',
+  initialHwId = 'ESP32_INA219_01',
   initialFriendlyName = '',
-  initialSensorType = 'pzem',
+  initialSensorType = 'ina219',
   onSubmitDevice,
   isSubmitting = false,
 }) => {
@@ -26,12 +26,12 @@ export const DeviceRegisterForm: React.FC<DeviceRegisterFormProps> = ({
   const [friendlyName, setFriendlyName] = useState(initialFriendlyName);
   const [hwId, setHwId] = useState(initialHwId);
   const [sensorType, setSensorType] = useState<SensorInterfaceType>(initialSensorType);
-  const [phase, setPhase] = useState('PH-A');
-  const [location, setLocation] = useState('');
+  const [phase, setPhase] = useState('DC');
+  const [location, setLocation] = useState('Lab Bench A');
   // Dynamically initialize ephemeral synthetic token without hardcoded secrets
   const [securityToken, setSecurityToken] = useState(() => generateHmacSecret());
-  const [heartbeatSec, setHeartbeatSec] = useState(30);
-  const [fallbackToDemo, setFallbackToDemo] = useState(true);
+  const [heartbeatSec, setHeartbeatSec] = useState(1);
+  const [fallbackToDemo, setFallbackToDemo] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const handleAutoGenerateId = () => {
@@ -78,10 +78,10 @@ export const DeviceRegisterForm: React.FC<DeviceRegisterFormProps> = ({
       const backendData: DeviceCreate = {
         device_id: hwId.trim(),
         name: friendlyName.trim(),
-        device_type: 'SIMULATED', // Virtual node is explicitly SIMULATED
-        location: location.trim() || 'Main Facility Feeder',
-        status: 'ONLINE',
-        firmware_version: 'v2.1.4_STABLE',
+        device_type: fallbackToDemo ? 'SIMULATED' : 'PHYSICAL',
+        location: location.trim() || 'Lab Bench A',
+        status: 'UNKNOWN',
+        firmware_version: sensorType === 'ina219' ? '2.5.0-ina219' : '2.1.4',
       };
 
       try {
@@ -195,6 +195,7 @@ export const DeviceRegisterForm: React.FC<DeviceRegisterFormProps> = ({
             disabled={isSubmitting}
             className="w-full bg-surface-container-lowest text-on-surface font-body-md text-body-md px-3 py-2 rounded-lg focus:outline-none focus:ring-1 focus:ring-primary shadow-inner border border-white/5 disabled:opacity-50"
           >
+            <option value="ina219">INA219 I2C DC Sensor (5V DC Prototype)</option>
             <option value="pzem">PZEM-004T v3.0 (AC Voltage, Current, Active Power, Energy)</option>
             <option value="ct-ads1115">Non-invasive Split-Core CT Clamp + ADS1115 I2C</option>
             <option value="modbus-rs485">Modbus RTU RS485 Industrial Energy Meter</option>
@@ -214,6 +215,7 @@ export const DeviceRegisterForm: React.FC<DeviceRegisterFormProps> = ({
               disabled={isSubmitting}
               className="w-full bg-surface-container-lowest text-on-surface font-body-md text-body-md px-3 py-2 rounded-lg focus:outline-none focus:ring-1 focus:ring-primary shadow-inner border border-white/5 disabled:opacity-50"
             >
+              <option value="DC">DC Bus (INA219 Low-Voltage)</option>
               <option value="PH-A">Phase A (Red)</option>
               <option value="PH-B">Phase B (Yellow)</option>
               <option value="PH-C">Phase C (Blue)</option>

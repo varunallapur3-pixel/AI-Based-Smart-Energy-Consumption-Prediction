@@ -1,169 +1,212 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Menu,
+  Zap,
+  Bell,
+  Settings,
+  Wand2,
+  Cpu,
+  Wifi,
+  WifiOff,
+  AlertTriangle,
+} from 'lucide-react';
 import { useTelemetry } from '../../contexts/TelemetryContext';
-import { useToast } from '../../contexts/ToastContext';
 
 interface TopHeaderProps {
   onToggleSidebar?: () => void;
-  onOpenScanModal?: () => void;
+  onOpenWizard?: () => void;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
   onToggleSidebar,
-  onOpenScanModal,
+  onOpenWizard,
 }) => {
+  const navigate = useNavigate();
   const {
+    devices,
+    selectedDeviceId,
+    setSelectedDeviceId,
     hardwareState,
-    heartbeatSecAgo,
+    hardwareTransport,
+    streamMode,
+    setStreamMode,
+    hardwareError,
+    lastBackendSyncTime,
   } = useTelemetry();
 
-  const { showToast } = useToast();
   const [showNotifications, setShowNotifications] = useState(false);
 
+  const isConnected = hardwareState === 'CONNECTED';
+  const isConnecting = hardwareState === 'CONNECTING';
+  const isLost = hardwareState === 'CONNECTION_LOST';
+
+  const modeLabel = isConnected
+    ? 'LIVE HARDWARE'
+    : streamMode === 'SIMULATION'
+    ? 'SIMULATION'
+    : 'STANDBY';
+
+  const modeClasses = isConnected
+    ? 'bg-[#4EDEA3]/15 text-[#4EDEA3] border-[#4EDEA3]/30'
+    : streamMode === 'SIMULATION'
+    ? 'bg-[#FFB95F]/15 text-[#FFB95F] border-[#FFB95F]/30'
+    : 'bg-[#171F33] text-[#94A3B8] border-white/10';
+
   const notifications = [
-    { id: 1, title: 'Simulated Surge Alert', desc: '480W spike simulated on Circuit #2 HVAC', type: 'warning' },
-    { id: 2, title: 'Hardware Disconnected', desc: 'No physical ESP32 attached. Telemetry is synthetic.', type: 'info' },
-    { id: 3, title: 'Discovered Subnet Node', desc: 'Virtual discovery beacon on 192.168.1.142', type: 'info' },
+    {
+      id: 1,
+      title: isConnected
+        ? `Hardware Connected (${hardwareTransport === 'USB_SERIAL' ? 'USB Serial' : 'WebSocket'})`
+        : isLost
+        ? 'Hardware Connection Lost'
+        : isConnecting
+        ? 'Connecting to ESP32...'
+        : 'Hardware Disconnected',
+      desc: isConnected
+        ? `Receiving verified telemetry. Last backend sync: ${
+            lastBackendSyncTime ? new Date(lastBackendSyncTime).toLocaleTimeString() : 'pending'
+          }`
+        : hardwareError
+        ? `${hardwareError.code}: ${hardwareError.message}`
+        : 'Use the Hardware Wizard to connect your ESP32 + INA219.',
+      type: isConnected ? 'success' : isLost || hardwareError ? 'error' : 'info',
+    },
   ];
 
-  const handleModeClick = () => {
-    if (hardwareState !== 'CONNECTED') {
-      showToast('Operating in SIMULATION MODE. Connect physical ESP32 to receive genuine telemetry.', 'info', 'warning');
-    }
-  };
-
   return (
-    <header className="sticky top-0 z-40 w-full min-h-16 bg-surface/90 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.25)] border-b border-white/5 transition-all">
-      <div className="w-full h-full px-space-md flex items-center justify-between gap-space-md">
-        {/* Left Status Cluster */}
-        <div className="flex items-center gap-space-sm sm:gap-space-md overflow-x-auto py-1">
-          {/* Mobile Menu Toggle */}
+    <header className="sticky top-0 z-40 w-full h-16 bg-[#0B1326]/90 backdrop-blur-xl border-b border-white/5">
+      <div className="w-full h-full px-4 lg:px-8 flex items-center justify-between gap-3">
+        {/* Left: Mobile Menu + Brand (mobile) + Operating Mode + Gateway Status */}
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={onToggleSidebar}
-            aria-label="Toggle navigation drawer"
-            className="lg:hidden p-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface transition-colors"
+            aria-label="Open navigation menu"
+            className="lg:hidden p-2 rounded-lg bg-[#131B2E] hover:bg-[#171F33] text-[#F1F5F9] border border-white/5"
           >
-            <span className="material-symbols-outlined text-xl">menu</span>
+            <Menu className="w-5 h-5" />
           </button>
 
-          {/* Cluster Status Pill - Honest Display */}
-          <div className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-surface-container border border-white/5">
-            <span className="relative flex h-2 w-2">
-              <span className={`relative inline-flex rounded-full h-2 w-2 ${
-                hardwareState === 'CONNECTED' ? 'bg-secondary' : 'bg-tertiary'
-              }`}></span>
-            </span>
-            <span className="font-label-sm text-label-sm font-mono text-on-surface font-semibold">
-              {hardwareState === 'CONNECTED'
-                ? 'ESP32_CLUSTER_01: ONLINE (HW)'
-                : 'VIRTUAL CLUSTER: SIMULATION'}
-            </span>
+          <div className="flex lg:hidden items-center gap-1.5 mr-1">
+            <Zap className="w-4 h-4 text-[#4CD7F6]" />
+            <span className="font-headline-md font-bold text-sm text-[#F1F5F9]">VOLTIX</span>
           </div>
 
-          {/* Hardware Connection State Pill */}
-          <div className="hidden sm:flex items-center gap-1.5 text-on-surface-variant font-label-sm text-label-sm font-mono">
-            <span
-              className={`material-symbols-outlined text-sm ${
-                hardwareState === 'CONNECTED'
-                  ? 'text-secondary'
-                  : hardwareState === 'CONNECTING'
-                  ? 'text-primary animate-spin'
-                  : hardwareState === 'CONNECTION_LOST'
-                  ? 'text-error'
-                  : 'text-tertiary'
-              }`}
-            >
-              {hardwareState === 'CONNECTED'
-                ? 'link'
-                : hardwareState === 'CONNECTING'
-                ? 'sync'
-                : hardwareState === 'CONNECTION_LOST'
-                ? 'signal_cellular_connected_no_internet_0_bar'
-                : 'link_off'}
-            </span>
-            <span>
-              {hardwareState === 'CONNECTED'
-                ? 'WS://connected (12ms ping)'
-                : hardwareState === 'CONNECTING'
-                ? 'CONNECTING TO ESP32...'
-                : hardwareState === 'CONNECTION_LOST'
-                ? 'HARDWARE LINK LOST'
-                : 'HW: DISCONNECTED'}
-            </span>
-          </div>
-
-          {/* Persistent SIMULATION MODE Badge (Never claims Live Hardware unless verified) */}
+          {/* Operating Mode Switch */}
           <button
             type="button"
-            onClick={handleModeClick}
-            className="hidden xl:flex items-center gap-1.5 px-2.5 py-1 rounded font-label-sm text-label-sm font-mono transition-colors border bg-tertiary/15 text-tertiary border-tertiary/30 hover:bg-tertiary/25"
-            title="Telemetry is generated by VOLTIX physics-accurate synthetic engine"
+            onClick={() => setStreamMode(streamMode === 'SIMULATION' ? 'LIVE' : 'SIMULATION')}
+            title={
+              isConnected
+                ? 'Physical hardware is active. Disconnect hardware to switch to Simulation.'
+                : 'Toggle between Live Hardware Standby and Simulation Mode'
+            }
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-mono font-semibold transition-colors ${modeClasses}`}
           >
-            <span className="material-symbols-outlined text-sm">tune</span>
-            <span>SIMULATION MODE (NO PHYSICAL HW)</span>
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                isConnected
+                  ? 'bg-[#4EDEA3]'
+                  : streamMode === 'SIMULATION'
+                  ? 'bg-[#FFB95F]'
+                  : 'bg-[#94A3B8]'
+              }`}
+            />
+            <span>{modeLabel}</span>
           </button>
 
-          {/* Last Sync / Tick Counter */}
-          <div className="hidden lg:flex items-center gap-1 text-on-surface-variant font-label-sm text-label-sm font-mono">
-            <span className="material-symbols-outlined text-sm text-outline">schedule</span>
-            <span>Sim Tick: {heartbeatSecAgo}s</span>
-          </div>
+          {/* Genuine Hardware Gateway Status */}
+          <button
+            type="button"
+            onClick={onOpenWizard}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#131B2E] hover:bg-[#171F33] border border-white/10 text-xs font-medium transition-colors"
+            title="Open Hardware Connection Wizard"
+          >
+            {isConnected ? (
+              <Wifi className="w-3.5 h-3.5 text-[#4EDEA3]" />
+            ) : isLost ? (
+              <AlertTriangle className="w-3.5 h-3.5 text-[#FF6B6B]" />
+            ) : (
+              <WifiOff className="w-3.5 h-3.5 text-[#94A3B8]" />
+            )}
+            <span className="font-mono text-[11px] text-[#F1F5F9] truncate max-w-[140px] sm:max-w-none">
+              {isConnected
+                ? 'CONNECTED'
+                : isConnecting
+                ? 'CONNECTING...'
+                : isLost
+                ? 'CONNECTION LOST'
+                : 'DISCONNECTED'}
+            </span>
+          </button>
         </div>
 
-        {/* Right Action & Profile Cluster */}
-        <div className="flex items-center gap-space-sm shrink-0 relative">
-          {/* Scan Devices Button */}
+        {/* Right: Device Selector + Wizard + Notifications + Settings */}
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Selected Device Selector */}
+          <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#131B2E] border border-white/10">
+            <Cpu className="w-3.5 h-3.5 text-[#4CD7F6]" />
+            <select
+              aria-label="Selected device"
+              value={selectedDeviceId}
+              onChange={(e) => setSelectedDeviceId(e.target.value)}
+              className="bg-transparent text-xs font-mono text-[#F1F5F9] focus:outline-none cursor-pointer"
+            >
+              {devices.map((d) => (
+                <option key={d.id} value={d.id} className="bg-[#131B2E] text-[#F1F5F9]">
+                  {d.id} ({d.isSimulated ? 'SIM' : d.measurementType || 'DC'})
+                </option>
+              ))}
+            </select>
+          </div>
+
           <button
             type="button"
-            onClick={onOpenScanModal}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface transition-colors font-label-sm text-label-sm border border-white/5 shadow-sm"
+            onClick={onOpenWizard}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#4CD7F6]/15 hover:bg-[#4CD7F6]/25 text-[#4CD7F6] text-xs font-semibold transition-colors border border-[#4CD7F6]/30"
           >
-            <span className="material-symbols-outlined text-sm text-primary">radar</span>
-            <span className="hidden sm:inline">Scan Devices</span>
+            <Wand2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Hardware Wizard</span>
           </button>
 
-          {/* Notifications Button */}
+          {/* Notifications */}
           <div className="relative">
             <button
               type="button"
               onClick={() => setShowNotifications((p) => !p)}
-              className="relative p-2 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface transition-colors border border-white/5"
+              aria-label="Notifications"
+              className="relative p-2 rounded-lg bg-[#131B2E] hover:bg-[#171F33] text-[#94A3B8] hover:text-[#F1F5F9] transition-colors border border-white/10"
             >
-              <span className="material-symbols-outlined text-xl text-on-surface-variant">
-                notifications
-              </span>
-              <span className="absolute top-1 right-1 h-4 w-4 rounded-full bg-tertiary text-on-tertiary flex items-center justify-center font-label-sm text-label-sm font-bold font-mono">
-                3
-              </span>
+              <Bell className="w-4 h-4" />
+              {(isLost || hardwareError) && (
+                <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#FF6B6B]" />
+              )}
             </button>
 
-            {/* Notification Dropdown */}
             {showNotifications && (
               <div
-                className="absolute right-0 mt-2 w-80 rounded-xl bg-surface-container-high shadow-2xl border border-white/10 p-3 z-50 animate-in fade-in duration-200"
+                className="absolute right-0 mt-2 w-80 rounded-xl bg-[#171F33] shadow-2xl border border-white/10 p-3 z-50"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center justify-between pb-2 border-b border-white/5">
-                  <span className="font-headline-md text-sm font-semibold text-on-surface">
-                    Simulation & System Alerts
-                  </span>
-                  <span className="font-label-sm text-xs text-primary font-mono">3 Pending</span>
+                  <span className="text-sm font-semibold text-[#F1F5F9]">Gateway Status</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNotifications(false);
+                      navigate('/alerts');
+                    }}
+                    className="text-xs text-[#4CD7F6] hover:underline"
+                  >
+                    View Alerts
+                  </button>
                 </div>
-                <div className="space-y-2 mt-2">
+                <div className="pt-2 space-y-2">
                   {notifications.map((n) => (
-                    <div
-                      key={n.id}
-                      className="p-2 rounded-lg bg-surface-container hover:bg-surface-container-highest transition-colors cursor-pointer text-left"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            n.type === 'error' ? 'bg-error' : n.type === 'warning' ? 'bg-tertiary' : 'bg-primary'
-                          }`}
-                        ></span>
-                        <span className="font-body-sm font-semibold text-on-surface">{n.title}</span>
-                      </div>
-                      <p className="font-body-sm text-xs text-on-surface-variant mt-0.5">{n.desc}</p>
+                    <div key={n.id} className="p-2.5 rounded-lg bg-[#131B2E] border border-white/5">
+                      <div className="text-xs font-semibold text-[#F1F5F9]">{n.title}</div>
+                      <div className="text-[11px] text-[#94A3B8] mt-1 leading-relaxed">{n.desc}</div>
                     </div>
                   ))}
                 </div>
@@ -171,22 +214,15 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             )}
           </div>
 
-          {/* Profile Pill */}
-          <div className="flex items-center gap-space-sm pl-space-xs">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-cyan-600 to-emerald-400 p-0.5 shrink-0 shadow-[0_0_10px_rgba(6,182,212,0.4)]">
-              <div className="w-full h-full rounded-full bg-surface-container-low flex items-center justify-center text-xs font-mono font-bold text-primary">
-                SJ
-              </div>
-            </div>
-            <div className="hidden md:flex flex-col text-left leading-tight">
-              <span className="font-body-sm text-body-sm font-semibold text-on-surface">
-                Eng. Sarah Jenkins
-              </span>
-              <span className="font-label-sm text-label-sm text-on-surface-variant">
-                Chief Telemetry Eng
-              </span>
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/settings')}
+            aria-label="Settings"
+            title="Settings"
+            className="p-2 rounded-lg bg-[#131B2E] hover:bg-[#171F33] text-[#94A3B8] hover:text-[#F1F5F9] transition-colors border border-white/10"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
         </div>
       </div>
     </header>

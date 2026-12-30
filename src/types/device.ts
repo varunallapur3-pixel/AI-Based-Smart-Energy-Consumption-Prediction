@@ -1,24 +1,25 @@
 export type DeviceStatus = 'ONLINE' | 'STANDBY' | 'FAULT' | 'OFFLINE' | 'UNKNOWN';
 
-export type SensorInterfaceType = 'pzem' | 'ct-ads1115' | 'modbus-rs485' | 'ade7758';
+export type SensorInterfaceType = 'ina219' | 'pzem' | 'ct-ads1115' | 'modbus-rs485' | 'ade7758';
 
 export interface DeviceNode {
-  id: string;                    // e.g. "ESP32_01"
-  name: string;                  // e.g. "Main Incomer 3-Phase"
-  mac: string;                   // e.g. "A4:CF:12:88:51:02"
+  id: string;                    // e.g. "ESP32_INA219_01"
+  name: string;                  // e.g. "5V DC Bench Prototype"
+  mac: string;                   // e.g. "A4:CF:12:88:51:02" or "--"
   ip?: string;                   // e.g. "192.168.1.142"
-  hwModel: string;               // e.g. "ESP32-WROOM-32D"
-  sensorInterface: string;       // e.g. "PZEM-004T v3.0 UART"
+  hwModel: string;               // e.g. "ESP32-WROOM-32"
+  sensorInterface: string;       // e.g. "INA219 I2C DC Sensor"
   sensorTypeKey: SensorInterfaceType;
-  location: string;              // e.g. "Main Dist. Panel A"
-  subLocation: string;           // e.g. "Substation Basement"
-  phase: 'PH-A' | 'PH-B' | 'PH-C' | 'PH-A/B/C' | 'PH-3P' | 'PH-1P' | 'STANDBY';
+  measurementType?: 'DC' | 'AC';
+  location: string;              // e.g. "Lab Bench A"
+  subLocation: string;           // e.g. "5V DC Prototype"
+  phase: 'DC' | 'PH-A' | 'PH-B' | 'PH-C' | 'PH-A/B/C' | 'PH-3P' | 'PH-1P' | 'STANDBY';
   status: DeviceStatus;
   isSimulated: boolean;
   powerWatts: number;
   voltageV: number;
   currentA: number;
-  powerFactor: number;
+  powerFactor: number | null;
   rssiDbm: number;
   relayClosed: boolean;          // true = CLOSED (ON), false = OPEN (TRIPPED/OFF)
   lastSeenSecAgo: number;

@@ -82,6 +82,22 @@ def init_db(target_engine: Optional[Engine] = None) -> None:
 
     Base.metadata.create_all(bind=db_engine)
 
+    # Lightweight additive column migration for existing SQLite databases
+    inspector = inspect(db_engine)
+    if inspector.has_table("telemetry"):
+        existing_cols = {col["name"] for col in inspector.get_columns("telemetry")}
+        additive_cols = {
+            "sensor_model": "VARCHAR(64)",
+            "measurement_type": "VARCHAR(8)",
+            "sequence_id": "INTEGER",
+            "rssi_dbm": "INTEGER",
+        }
+        with db_engine.connect() as conn:
+            for col_name, col_type in additive_cols.items():
+                if col_name not in existing_cols:
+                    conn.execute(text(f"ALTER TABLE telemetry ADD COLUMN {col_name} {col_type}"))
+            conn.commit()
+
 
 def check_db_connectivity(target_engine: Optional[Engine] = None) -> Tuple[bool, str, Optional[float]]:
     """

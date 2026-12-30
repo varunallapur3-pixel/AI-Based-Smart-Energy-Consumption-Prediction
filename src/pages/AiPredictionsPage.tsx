@@ -1,344 +1,276 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  BrainCircuit,
+  CheckCircle2,
+  Cpu,
+  Play,
+  RefreshCw,
+} from 'lucide-react';
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { useTelemetry } from '../contexts/TelemetryContext';
 import { useToast } from '../contexts/ToastContext';
-import { ForecastChart } from '../components/ai/ForecastChart';
-import { IncidentList } from '../components/ai/IncidentList';
-import { RecommendationList } from '../components/ai/RecommendationList';
+import {
+  aiApi,
+  AnomalyResponse,
+  ForecastResponse,
+  ModelStatusResponse,
+} from '../services/api';
 
 export const AiPredictionsPage: React.FC = () => {
+  const { devices, selectedDeviceId, setSelectedDeviceId } = useTelemetry();
   const { showToast } = useToast();
-  const [isInferencing, setIsInferencing] = useState(false);
-  const [modelConfidence, setModelConfidence] = useState(94.8);
 
-  const handleForceInference = () => {
-    setIsInferencing(true);
-    showToast('Recalculating synthetic regression projection envelope...', 'sync', 'info');
-    setTimeout(() => {
-      setIsInferencing(false);
-      setModelConfidence(95.4);
-      showToast('Synthetic forecast curve refreshed (simulated profile baseline).', 'check_circle', 'success');
-    }, 1200);
+  const [horizon, setHorizon] = useState<number>(6);
+  const [modelStatus, setModelStatus] = useState<ModelStatusResponse | null>(null);
+  const [forecast, setForecast] = useState<ForecastResponse | null>(null);
+  const [anomalies, setAnomalies] = useState<AnomalyResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [training, setTraining] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const selectedDev = devices.find((d) => d.id === selectedDeviceId);
+
+  const loadAiData = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const status = await aiApi.getModelStatus(selectedDeviceId);
+      setModelStatus(status);
+
+      const isTrained = status.forecast_model_status === 'ready';
+      if (isTrained) {
+        const [fc, anom] = await Promise.all([
+          aiApi.getForecast(selectedDeviceId, horizon),
+          aiApi.getAnomalies(selectedDeviceId, { limit: 20 }),
+        ]);
+        setForecast(fc);
+        setAnomalies(anom);
+      } else {
+        setForecast(null);
+        setAnomalies(null);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach AI Engine API.';
+      setErrorMsg(msg);
+      setModelStatus(null);
+      setForecast(null);
+      setAnomalies(null);
+    } finally {
+      setLoading(false);
+    }
   };
 
+  useEffect(() => {
+    void loadAiData();
+  }, [selectedDeviceId, horizon]);
+
+  const handleTrain = async () => {
+    setTraining(true);
+    try {
+      const res = await aiApi.trainModels(selectedDeviceId, 15);
+      showToast(`Trained models on ${res.samples_count} samples for ${selectedDeviceId}`, 'check_circle', 'success');
+      await loadAiData();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Training failed';
+      showToast(msg, 'error', 'error');
+    } finally {
+      setTraining(false);
+    }
+  };
+
+  const forecastChartData =
+    forecast?.forecast.map((pt) => ({
+      step: `+${pt.step}`,
+      time: new Date(pt.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      predicted: +pt.predicted_power_w.toFixed(3),
+    })) || [];
+
   return (
-    <div className="p-space-md lg:p-margin-desktop space-y-space-lg">
-      {/* 1. TOP SECTION: ML ENGINE TELEMETRY STATUS BANNER */}
-      <div className="relative overflow-hidden rounded-xl bg-surface-container-low p-space-lg shadow-md border border-white/5">
-        <div className="absolute -right-16 -top-16 h-64 w-64 rounded-full bg-primary/10 blur-3xl pointer-events-none"></div>
-        <div className="absolute right-1/3 -bottom-10 h-40 w-40 rounded-full bg-secondary/10 blur-2xl pointer-events-none"></div>
-
-        <div className="relative z-10 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-space-md">
-          <div className="space-y-space-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-tertiary/15 text-tertiary font-label-sm text-label-sm font-mono tracking-wider border border-tertiary/30">
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-tertiary opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-tertiary"></span>
-                </span>
-                SIMULATED FORECAST: SYNTHETIC MODEL
-              </span>
-              <span className="px-2 py-0.5 rounded bg-surface-container-high text-primary font-label-sm text-label-sm font-mono border border-primary/20">
-                Synthetic Waveform Extrapolator (Demo Baseline)
-              </span>
-              <span className="text-outline font-label-sm text-label-sm font-mono">
-                Heuristic Curve Fit
-              </span>
-            </div>
-
-            <h2 className="font-headline-lg text-headline-lg text-on-surface tracking-tight">
-              Predictive Intelligence & Synthetic Forecasting Suite
-            </h2>
-
-            <p className="font-body-md text-body-md text-on-surface-variant max-w-4xl">
-              Statistical heuristic extrapolation simulating multi-hour circuit dynamics, ambient temperatures, and utility tariff matrices. <strong className="text-tertiary">Important:</strong> All predictions and confidence envelopes are generated from synthetic baseline profiles. They do NOT represent a trained production machine learning model or physical hardware telemetry.
-            </p>
+    <div className="max-w-7xl mx-auto w-full px-4 lg:px-8 py-6 space-y-6">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div className="text-xs font-mono uppercase tracking-wider text-[#4CD7F6]">
+            SCIKIT-LEARN ENGINE // RANDOM FOREST & ISOLATION FOREST
           </div>
+          <h1 className="font-headline-lg text-2xl font-semibold text-[#F1F5F9] mt-1">
+            AI Predictions & Anomaly Detection
+          </h1>
+          <p className="text-xs text-[#94A3B8] mt-0.5">
+            Real backend ML inference. Requires at least 15 stored telemetry samples for the selected device before training.
+          </p>
+        </div>
 
-          {/* Model Stats Gauge Pill */}
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-space-sm bg-surface-container/60 backdrop-blur-md p-space-sm rounded-lg shrink-0 w-full xl:w-auto border border-white/5">
-            <div className="flex items-center gap-3 px-space-sm py-1">
-              <div className="relative flex items-center justify-center">
-                <svg className="w-12 h-12 transform -rotate-90">
-                  <circle
-                    className="text-surface-container-high"
-                    cx="24"
-                    cy="24"
-                    fill="transparent"
-                    r="20"
-                    stroke="currentColor"
-                    strokeWidth="3"
-                  />
-                  <circle
-                    className="text-primary transition-all duration-700"
-                    cx="24"
-                    cy="24"
-                    fill="transparent"
-                    r="20"
-                    stroke="currentColor"
-                    strokeDasharray="125.6"
-                    strokeDashoffset={125.6 - (125.6 * modelConfidence) / 100}
-                    strokeWidth="3"
-                  />
-                </svg>
-                <span className="absolute font-label-md text-label-md font-mono text-on-surface font-semibold">
-                  {modelConfidence}%
-                </span>
-              </div>
-              <div className="flex flex-col">
-                <span className="font-label-sm text-label-sm text-on-surface-variant uppercase">
-                  Curve Fit Quality
-                </span>
-                <span className="font-body-sm text-body-sm text-secondary font-mono font-medium">
-                  Synthetic (±0.42σ)
-                </span>
-              </div>
-            </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Target device"
+            value={selectedDeviceId}
+            onChange={(e) => setSelectedDeviceId(e.target.value)}
+            className="px-3 py-2 rounded-xl bg-[#131B2E] border border-white/10 text-xs font-mono text-[#F1F5F9]"
+          >
+            {devices.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.id} ({d.isSimulated ? 'SIMULATED' : 'PHYSICAL'})
+              </option>
+            ))}
+          </select>
 
-            <div className="hidden sm:block w-px h-10 bg-surface-container-highest"></div>
+          <select
+            aria-label="Forecast horizon"
+            value={horizon}
+            onChange={(e) => setHorizon(Number(e.target.value))}
+            className="px-3 py-2 rounded-xl bg-[#131B2E] border border-white/10 text-xs font-mono text-[#F1F5F9]"
+          >
+            <option value={5}>5 Steps</option>
+            <option value={10}>10 Steps</option>
+            <option value={20}>20 Steps</option>
+          </select>
 
-            <div className="flex flex-col px-space-sm py-1 font-mono">
-              <span className="font-label-sm text-label-sm text-on-surface-variant uppercase">
-                Profile Sync
-              </span>
-              <span className="font-body-sm text-body-sm text-on-surface font-semibold">
-                Sim Loop
-              </span>
-              <span className="font-label-sm text-label-sm text-primary">Virtual Baseline</span>
-            </div>
+          <button
+            type="button"
+            disabled={training}
+            onClick={() => void handleTrain()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#4CD7F6] text-[#0B1326] text-xs font-semibold disabled:opacity-50"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>{training ? 'Training...' : 'Train / Retrain Model'}</span>
+          </button>
 
-            <button
-              type="button"
-              onClick={handleForceInference}
-              disabled={isInferencing}
-              className="ml-auto xl:ml-2 px-3 py-2 rounded bg-primary text-on-primary font-label-sm text-label-sm font-mono font-semibold hover:bg-primary-fixed transition-all flex items-center gap-1 shadow-sm border border-primary/30"
-            >
-              <span
-                className={`material-symbols-outlined text-base ${
-                  isInferencing ? 'animate-spin' : ''
-                }`}
-              >
-                {isInferencing ? 'refresh' : 'sync'}
-              </span>
-              <span>{isInferencing ? 'CALCULATING...' : 'REFRESH FORECAST'}</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => void loadAiData()}
+            className="p-2 rounded-xl bg-[#131B2E] border border-white/10 text-[#94A3B8] hover:text-[#F1F5F9]"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* Model Readiness & Transparency Banner */}
+      <div className="p-5 rounded-2xl bg-[#131B2E] border border-white/5 grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+        <div>
+          <div className="font-mono text-[#94A3B8]">TRAINING STATUS</div>
+          <div className="mt-1 flex items-center gap-1.5 font-semibold text-sm">
+            {modelStatus?.forecast_model_status === 'ready' ? (
+              <>
+                <CheckCircle2 className="w-4 h-4 text-[#4EDEA3]" />
+                <span className="text-[#4EDEA3]">Trained</span>
+              </>
+            ) : (
+              <>
+                <AlertTriangle className="w-4 h-4 text-[#FFB95F]" />
+                <span className="text-[#FFB95F]">Not Trained</span>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div>
+          <div className="font-mono text-[#94A3B8]">DATASET SOURCE</div>
+          <div className="mt-1 font-mono text-[#F1F5F9] font-semibold">
+            {selectedDeviceId} ({selectedDev?.isSimulated ? 'SIMULATED' : 'PHYSICAL'})
+          </div>
+        </div>
+
+        <div>
+          <div className="font-mono text-[#94A3B8]">TRAINING SAMPLES</div>
+          <div className="mt-1 font-mono text-[#F1F5F9] font-semibold">
+            {modelStatus?.training_sample_count ?? 0} samples
+          </div>
+        </div>
+
+        <div>
+          <div className="font-mono text-[#94A3B8]">CHRONOLOGICAL MAE</div>
+          <div className="mt-1 font-mono text-[#4CD7F6] font-semibold">
+            {modelStatus?.evaluation_metrics?.forecasting
+              ? `${modelStatus.evaluation_metrics.forecasting.mae.toFixed(3)} W`
+              : 'N/A'}
           </div>
         </div>
       </div>
 
-      {/* 2. PREDICTIVE KPI METRICS ROW (4 COLUMNS) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-space-md">
-        {/* KPI 1 */}
-        <div className="rounded-xl bg-surface-container-low p-space-md shadow-sm relative overflow-hidden group hover:bg-surface-container transition-all border border-white/5">
-          <div className="flex items-center justify-between text-on-surface-variant font-label-sm text-label-sm font-mono mb-2">
-            <span>NEXT-DAY DEMAND FORECAST</span>
-            <span className="material-symbols-outlined text-primary text-lg">auto_graph</span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-bold font-mono">
-              18.4
-            </span>
-            <span className="font-headline-md text-headline-md text-primary font-mono">kWh</span>
-          </div>
-          <div className="flex items-center justify-between mt-3 pt-2 text-on-surface-variant font-label-sm text-label-sm font-mono">
-            <span className="text-secondary flex items-center gap-0.5">
-              <span className="material-symbols-outlined text-sm">trending_down</span>
-              -4.1% vs weekday
-            </span>
-            <span className="text-on-surface-variant/80">±0.8 kWh bound</span>
-          </div>
-          <div className="w-full bg-surface-container-highest h-1 rounded-full mt-2.5 overflow-hidden">
-            <div className="bg-primary h-full rounded-full" style={{ width: '68%' }}></div>
-          </div>
+      {errorMsg && (
+        <div className="p-4 rounded-xl bg-[#FF6B6B]/10 border border-[#FF6B6B]/30 text-xs text-[#FF6B6B]">
+          {errorMsg} (Ensure the device is registered in the backend and FastAPI is running.)
         </div>
+      )}
 
-        {/* KPI 2 */}
-        <div className="rounded-xl bg-surface-container-low p-space-md shadow-sm relative overflow-hidden group hover:bg-surface-container transition-all border border-white/5">
-          <div className="flex items-center justify-between text-on-surface-variant font-label-sm text-label-sm font-mono mb-2">
-            <span>7-DAY CUMULATIVE OUTLOOK</span>
-            <span className="material-symbols-outlined text-secondary text-lg">date_range</span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-headline-xl text-headline-xl text-on-surface tracking-tight font-bold font-mono">
-              124.6
-            </span>
-            <span className="font-headline-md text-headline-md text-secondary font-mono">kWh</span>
-          </div>
-          <div className="flex items-center justify-between mt-3 pt-2 text-on-surface-variant font-label-sm text-label-sm font-mono">
-            <span className="text-on-surface font-semibold">₹ 934.50</span>
-            <span className="text-outline">Est. base tariff</span>
-          </div>
-          <div className="w-full bg-surface-container-highest h-1 rounded-full mt-2.5 overflow-hidden">
-            <div className="bg-secondary h-full rounded-full" style={{ width: '52%' }}></div>
-          </div>
+      {modelStatus?.forecast_model_status !== 'ready' ? (
+        <div className="p-10 rounded-2xl bg-[#131B2E] border border-white/5 text-center space-y-2">
+          <BrainCircuit className="w-8 h-8 text-[#4CD7F6] mx-auto opacity-75" />
+          <div className="text-sm font-semibold text-[#F1F5F9]">Model Not Trained for {selectedDeviceId}</div>
+          <p className="text-xs text-[#94A3B8] max-w-lg mx-auto">
+            A few seconds of live INA219 readings are not sufficient for reliable forecasting. Collect at least 15 stored telemetry samples, then click <strong>Train / Retrain Model</strong> above.
+          </p>
         </div>
-
-        {/* KPI 3 */}
-        <div className="rounded-xl bg-surface-container-low p-space-md shadow-sm relative overflow-hidden group hover:bg-surface-container transition-all border border-white/5">
-          <div className="flex items-center justify-between text-on-surface-variant font-label-sm text-label-sm font-mono mb-2">
-            <span>PROJECTED MONTH-END BILL</span>
-            <span className="material-symbols-outlined text-tertiary text-lg">payments</span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-headline-xl text-headline-xl text-tertiary tracking-tight font-bold font-mono">
-              ₹ 2,110
-            </span>
-          </div>
-          <div className="flex items-center justify-between mt-3 pt-2 text-on-surface-variant font-label-sm text-label-sm font-mono">
-            <span className="text-secondary flex items-center gap-0.5">
-              <span className="material-symbols-outlined text-sm">savings</span>
-              -₹240 saved
-            </span>
-            <span className="text-outline">vs ₹2,350 prior</span>
-          </div>
-          <div className="w-full bg-surface-container-highest h-1 rounded-full mt-2.5 overflow-hidden">
-            <div className="bg-tertiary h-full rounded-full" style={{ width: '78%' }}></div>
-          </div>
-        </div>
-
-        {/* KPI 4 */}
-        <div className="rounded-xl bg-surface-container-low p-space-md shadow-sm relative overflow-hidden group hover:bg-surface-container transition-all border border-white/5">
-          <div className="flex items-center justify-between text-on-surface-variant font-label-sm text-label-sm font-mono mb-2">
-            <span>PEAK DEMAND WINDOW</span>
-            <span className="material-symbols-outlined text-error text-lg">electric_meter</span>
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="font-headline-md text-headline-md text-on-surface font-semibold font-mono">
-              14:00 - 16:30
-            </span>
-          </div>
-          <div className="flex items-center justify-between mt-3 pt-2 text-on-surface-variant font-label-sm text-label-sm font-mono">
-            <span className="text-error font-medium">Spike: ~2.8 kW</span>
-            <span className="text-outline truncate">HVAC cycle load</span>
-          </div>
-          <div className="w-full bg-surface-container-highest h-1 rounded-full mt-2.5 overflow-hidden">
-            <div className="bg-error h-full rounded-full" style={{ width: '86%' }}></div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. MAIN DUAL-CHART FORECAST & SUB-CIRCUIT LOAD DISTRIBUTION */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-md">
-        {/* 8 COLUMNS: ACTUAL VS PREDICTED TIME SERIES FORECAST */}
-        <div className="lg:col-span-8">
-          <ForecastChart />
-        </div>
-
-        {/* 4 COLUMNS: SUB-CIRCUIT LOAD SPLIT */}
-        <div className="lg:col-span-4 rounded-xl bg-surface-container-low p-space-lg shadow-md flex flex-col justify-between space-y-space-md border border-white/5">
-          <div>
-            <div className="flex items-center justify-between mb-space-sm">
-              <h3 className="font-headline-md text-headline-md text-on-surface font-semibold">
-                Sub-Circuit Load Split
-              </h3>
-              <span className="material-symbols-outlined text-outline text-xl">device_hub</span>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Forecast Chart */}
+          <div className="p-5 rounded-2xl bg-[#131B2E] border border-white/5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-headline-md text-base font-semibold text-[#F1F5F9]">
+                  Predicted Power Consumption (W)
+                </h2>
+                <p className="text-xs text-[#94A3B8]">{forecast?.disclaimer}</p>
+              </div>
+              <Cpu className="w-4 h-4 text-[#4CD7F6]" />
             </div>
-            <p className="font-body-sm text-body-sm text-on-surface-variant">
-              Real-time measured share vs ML predicted allocations for current diurnal quadrant.
-            </p>
-
-            <div className="space-y-space-md mt-space-md">
-              {/* Circuit 1 */}
-              <div className="p-3 rounded-lg bg-surface-container border border-white/5">
-                <div className="flex items-center justify-between text-on-surface font-body-sm text-body-sm mb-1">
-                  <span className="font-semibold flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-primary"></span>
-                    HVAC & Chiller Circuit #2
-                  </span>
-                  <span className="font-mono text-primary font-semibold">46% (1,076W)</span>
-                </div>
-                <div className="w-full bg-surface-container-highest h-1.5 rounded-full overflow-hidden">
-                  <div className="bg-primary h-full rounded-full" style={{ width: '46%' }}></div>
-                </div>
-                <div className="flex justify-between items-center text-outline font-label-sm text-label-sm font-mono mt-1">
-                  <span>Pred. drift: +18%</span>
-                  <span className="text-error font-medium">Anomaly alert active</span>
-                </div>
-              </div>
-
-              {/* Circuit 2 */}
-              <div className="p-3 rounded-lg bg-surface-container border border-white/5">
-                <div className="flex items-center justify-between text-on-surface font-body-sm text-body-sm mb-1">
-                  <span className="font-semibold flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-secondary"></span>
-                    Server Room / Phase B
-                  </span>
-                  <span className="font-mono text-secondary font-semibold">28% (655W)</span>
-                </div>
-                <div className="w-full bg-surface-container-highest h-1.5 rounded-full overflow-hidden">
-                  <div className="bg-secondary h-full rounded-full" style={{ width: '28%' }}></div>
-                </div>
-                <div className="flex justify-between items-center text-outline font-label-sm text-label-sm font-mono mt-1">
-                  <span>Pred. drift: -2%</span>
-                  <span className="text-tertiary">Cos φ = 0.71 lag</span>
-                </div>
-              </div>
-
-              {/* Circuit 3 */}
-              <div className="p-3 rounded-lg bg-surface-container border border-white/5">
-                <div className="flex items-center justify-between text-on-surface font-body-sm text-body-sm mb-1">
-                  <span className="font-semibold flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-tertiary"></span>
-                    Lighting & Lab Workstations
-                  </span>
-                  <span className="font-mono text-tertiary font-semibold">18% (421W)</span>
-                </div>
-                <div className="w-full bg-surface-container-highest h-1.5 rounded-full overflow-hidden">
-                  <div className="bg-tertiary h-full rounded-full" style={{ width: '18%' }}></div>
-                </div>
-                <div className="flex justify-between items-center text-outline font-label-sm text-label-sm font-mono mt-1">
-                  <span>Pred. drift: ±0%</span>
-                  <span className="text-secondary">Optimal schedule</span>
-                </div>
-              </div>
-
-              {/* Circuit 4 */}
-              <div className="p-3 rounded-lg bg-surface-container border border-white/5">
-                <div className="flex items-center justify-between text-on-surface font-body-sm text-body-sm mb-1">
-                  <span className="font-semibold flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-sm bg-outline"></span>
-                    Auxiliary & Passive Phantom
-                  </span>
-                  <span className="font-mono text-outline font-semibold">8% (187W)</span>
-                </div>
-                <div className="w-full bg-surface-container-highest h-1.5 rounded-full overflow-hidden">
-                  <div className="bg-outline h-full rounded-full" style={{ width: '8%' }}></div>
-                </div>
-                <div className="flex justify-between items-center text-outline font-label-sm text-label-sm font-mono mt-1">
-                  <span>Pred. drift: +4%</span>
-                  <span className="text-on-surface-variant">Standby creep</span>
-                </div>
-              </div>
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={forecastChartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis dataKey="time" stroke="#94A3B8" fontSize={10} />
+                  <YAxis stroke="#94A3B8" fontSize={11} />
+                  <Tooltip contentStyle={{ backgroundColor: '#171F33', borderColor: '#334155', fontSize: 12 }} />
+                  <Line type="monotone" dataKey="predicted" stroke="#4CD7F6" strokeWidth={2} name="Predicted (W)" />
+                </LineChart>
+              </ResponsiveContainer>
             </div>
           </div>
 
-          <div className="rounded-lg bg-surface-container-high/60 p-3 font-mono text-label-sm text-label-sm flex items-center justify-between border border-white/5">
-            <div className="flex items-center gap-2 text-on-surface-variant">
-              <span className="material-symbols-outlined text-sm text-primary">router</span>
-              <span>ESP32-S3 Nodes Modeled: 4/4 (Emulated)</span>
+          {/* Explainable Anomalies */}
+          <div className="p-5 rounded-2xl bg-[#131B2E] border border-white/5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline-md text-base font-semibold text-[#F1F5F9]">
+                Detected Statistical Anomalies ({anomalies?.anomalies.length ?? 0})
+              </h2>
             </div>
-            <span className="text-tertiary font-semibold">SIMULATED NOMINAL</span>
+            {anomalies && anomalies.anomalies.length > 0 ? (
+              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                {anomalies.anomalies.map((a, idx) => (
+                  <div key={idx} className="p-3 rounded-xl bg-[#0B1326] border border-white/5 text-xs space-y-1">
+                    <div className="flex justify-between font-mono">
+                      <span className="text-[#FFB95F] font-semibold">
+                        Score: {a.anomaly_score.toFixed(2)}
+                      </span>
+                      <span className="text-[#94A3B8]">{new Date(a.timestamp).toLocaleTimeString()}</span>
+                    </div>
+                    <div className="text-[#F1F5F9]">
+                      {a.contributing_factors.length > 0
+                        ? a.contributing_factors.join(' • ')
+                        : `${a.power_w.toFixed(2)}W @ ${a.voltage_v.toFixed(2)}V`}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="h-52 flex items-center justify-center text-xs text-[#94A3B8]">
+                No statistical anomalies detected in recent stored samples.
+              </div>
+            )}
           </div>
         </div>
-      </div>
-
-      {/* 4. REAL-TIME ANOMALY DETECTION & FAULT TIMELINE */}
-      <IncidentList />
-
-      {/* 5. PRESCRIPTIVE AI RECOMMENDATIONS */}
-      <RecommendationList />
-
-      {/* 6. TECHNICAL INFRASTRUCTURE AUDIT BAR */}
-      <div className="rounded-lg bg-surface-container-low px-space-md py-space-sm flex flex-col sm:flex-row items-center justify-between gap-space-xs text-outline font-label-sm text-label-sm font-mono border border-white/5">
-        <div className="flex items-center gap-4 flex-wrap">
-          <span>INFERENCE RUNTIME: Synthetic LSTM Micro Baseline</span>
-          <span className="hidden md:inline">•</span>
-          <span className="hidden md:inline">QUANTIZATION: Emulated INT8 Weights</span>
-          <span className="hidden md:inline">•</span>
-          <span className="hidden md:inline">MQTT TOPIC: voltix/sim/telemetry/forecast</span>
-        </div>
-        <div className="text-on-surface-variant">
-          VOLTIX SIM ENGINE v2.4 (PHYSICAL HW PENDING)
-        </div>
-      </div>
+      )}
     </div>
   );
 };

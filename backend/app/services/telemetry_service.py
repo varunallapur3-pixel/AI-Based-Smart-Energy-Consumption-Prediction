@@ -2,12 +2,13 @@ from datetime import datetime, timezone
 from typing import Optional, List
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
-from app.models.device import Device, DeviceType
+from app.models.device import Device, DeviceType, DeviceStatus
 from app.models.telemetry import Telemetry
 from app.schemas.telemetry import (
     TelemetryCreate,
     SourceType,
     EnergyCalculationResponse,
+    TelemetrySummaryResponse,
 )
 from app.services.energy_calculator import calculate_trapezoidal_energy
 
@@ -59,6 +60,25 @@ class TelemetryService:
         else:
             reading_timestamp = datetime.now(timezone.utc)
 
+        # Duplicate packet detection using (device_id, sequence_id) when provided
+        if telemetry_in.sequence_id is not None:
+            existing = (
+                db.query(Telemetry)
+                .filter(
+                    Telemetry.device_id == device.device_id,
+                    Telemetry.sequence_id == telemetry_in.sequence_id,
+                )
+                .order_by(Telemetry.id.desc())
+                .first()
+            )
+            if existing is not None:
+                return existing
+
+        resolved_measurement = telemetry_in.measurement_type
+        if resolved_measurement is None and telemetry_in.sensor_model:
+            if "INA219" in telemetry_in.sensor_model.upper():
+                resolved_measurement = "DC"
+
         db_telemetry = Telemetry(
             device_id=device.device_id,
             voltage_v=telemetry_in.voltage_v,
@@ -67,15 +87,21 @@ class TelemetryService:
             power_factor=telemetry_in.power_factor,
             frequency_hz=telemetry_in.frequency_hz,
             energy_kwh=telemetry_in.energy_kwh,
+            sensor_model=telemetry_in.sensor_model,
+            measurement_type=resolved_measurement,
+            sequence_id=telemetry_in.sequence_id,
+            rssi_dbm=telemetry_in.rssi_dbm,
             source_type=resolved_source,
             timestamp=reading_timestamp,
         )
 
         db.add(db_telemetry)
 
-        # Update last_seen on originating device
+        # Update last_seen and ONLINE status on originating device
         device.last_seen = reading_timestamp
         device.updated_at = datetime.now(timezone.utc)
+        if resolved_source == DeviceType.PHYSICAL.value:
+            device.status = DeviceStatus.ONLINE.value
 
         db.commit()
         db.refresh(db_telemetry)
@@ -201,4 +227,70 @@ class TelemetryService:
             end_time=calc_result.end_time,
             calculation_method=calc_result.calculation_method,
             disclaimer=calc_result.disclaimer,
+        )
+
+    @staticmethod
+    def get_telemetry_summary(
+        db: Session,
+        device_id: Optional[str] = None,
+        source_type: Optional[SourceType] = None,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+    ) -> TelemetrySummaryResponse:
+        """
+        Compute aggregated summary statistics strictly from persisted telemetry rows.
+        """
+        query = db.query(Telemetry)
+        if device_id:
+            query = query.filter(Telemetry.device_id == device_id)
+        if source_type:
+            query = query.filter(Telemetry.source_type == source_type.value)
+        if start_time:
+            query = query.filter(Telemetry.timestamp >= start_time)
+        if end_time:
+            query = query.filter(Telemetry.timestamp <= end_time)
+
+        readings = query.order_by(Telemetry.timestamp.asc()).all()
+        if not readings:
+            return TelemetrySummaryResponse(
+                total_readings=0,
+                physical_readings=0,
+                simulated_readings=0,
+                avg_power_w=0.0,
+                peak_power_w=0.0,
+                min_power_w=0.0,
+                avg_voltage_v=0.0,
+                avg_current_a=0.0,
+                total_energy_kwh=0.0,
+                start_time=None,
+                end_time=None,
+            )
+
+        powers = [r.power_w for r in readings]
+        voltages = [r.voltage_v for r in readings]
+        currents = [r.current_a for r in readings]
+        physical_count = sum(1 for r in readings if r.source_type == DeviceType.PHYSICAL.value)
+        simulated_count = len(readings) - physical_count
+
+        # Compute integrated energy across all readings (or per device if multiple)
+        total_energy = 0.0
+        by_device: dict[str, list[Telemetry]] = {}
+        for r in readings:
+            by_device.setdefault(r.device_id, []).append(r)
+        for dev_readings in by_device.values():
+            calc = calculate_trapezoidal_energy(dev_readings, max_gap_seconds=300.0)
+            total_energy += calc.total_energy_kwh
+
+        return TelemetrySummaryResponse(
+            total_readings=len(readings),
+            physical_readings=physical_count,
+            simulated_readings=simulated_count,
+            avg_power_w=round(sum(powers) / len(powers), 3),
+            peak_power_w=round(max(powers), 3),
+            min_power_w=round(min(powers), 3),
+            avg_voltage_v=round(sum(voltages) / len(voltages), 3),
+            avg_current_a=round(sum(currents) / len(currents), 4),
+            total_energy_kwh=round(total_energy, 6),
+            start_time=readings[0].timestamp,
+            end_time=readings[-1].timestamp,
         )

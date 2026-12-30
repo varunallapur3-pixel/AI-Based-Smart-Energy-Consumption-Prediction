@@ -45,6 +45,31 @@ class TelemetryBase(BaseModel):
         description="Optional cumulative energy reading in kilowatt-hours (kWh).",
         examples=[12.45],
     )
+    sensor_model: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="Originating sensor hardware model (e.g. INA219, PZEM-004T, SIMULATED).",
+        examples=["INA219"],
+    )
+    measurement_type: Optional[str] = Field(
+        default=None,
+        max_length=8,
+        description="Electrical measurement domain: DC or AC.",
+        examples=["DC"],
+    )
+    sequence_id: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="Monotonic packet sequence ID from hardware for duplicate detection.",
+        examples=[42],
+    )
+    rssi_dbm: Optional[int] = Field(
+        default=None,
+        ge=-127,
+        le=0,
+        description="Wi-Fi signal strength in dBm when reported by ESP32.",
+        examples=[-54],
+    )
     source_type: Optional[SourceType] = Field(
         default=None,
         description="Origin classification: SIMULATED or PHYSICAL. Virtual devices must never be marked PHYSICAL.",
@@ -73,6 +98,16 @@ class TelemetryBase(BaseModel):
             if v < 0.0 or v > 1.0:
                 raise ValueError("power_factor must be bounded between 0.0 and 1.0 inclusive.")
             return float(v)
+        return v
+
+    @field_validator("measurement_type")
+    @classmethod
+    def validate_measurement_type(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            upper = v.strip().upper()
+            if upper not in ("DC", "AC"):
+                raise ValueError("measurement_type must be 'DC' or 'AC'.")
+            return upper
         return v
 
     @field_validator("frequency_hz", "energy_kwh")
@@ -106,6 +141,16 @@ class TelemetryCreate(TelemetryBase):
         v_stripped = v.strip()
         if not v_stripped:
             raise ValueError("device_id cannot be blank or empty whitespace.")
+        return v_stripped
+
+    @field_validator("measurement_type")
+    @classmethod
+    def validate_measurement_type(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            upper = v.strip().upper()
+            if upper not in ("DC", "AC"):
+                raise ValueError("measurement_type must be 'DC' or 'AC'.")
+            return upper
         return v_stripped
 
 
@@ -181,3 +226,20 @@ class SimulationResponse(BaseModel):
     device_id: str = Field(..., description="Target device identifier.")
     generated_count: int = Field(..., description="Number of readings created and persisted.")
     readings: List[TelemetryResponse] = Field(..., description="List of generated telemetry records.")
+
+
+class TelemetrySummaryResponse(BaseModel):
+    """
+    Aggregated summary statistics computed strictly from persisted telemetry readings.
+    """
+    total_readings: int
+    physical_readings: int
+    simulated_readings: int
+    avg_power_w: float
+    peak_power_w: float
+    min_power_w: float
+    avg_voltage_v: float
+    avg_current_a: float
+    total_energy_kwh: float
+    start_time: Optional[datetime] = None
+    end_time: Optional[datetime] = None

@@ -142,22 +142,29 @@ export function mapBackendTelemetryToReading(
   const v = Math.max(0, dto.voltage_v ?? 0.0);
   const i = Math.max(0, dto.current_a ?? 0.0);
   const p = Math.max(0, dto.power_w ?? 0.0);
-  const pf = dto.power_factor !== null && dto.power_factor !== undefined
-    ? Math.min(1.0, Math.max(0.0, dto.power_factor))
-    : 1.0;
-  const freq = dto.frequency_hz !== null && dto.frequency_hz !== undefined
-    ? dto.frequency_hz
-    : 50.0;
 
-  // Apparent Power S = V * I (VA)
-  const apparentPower = +(v * i).toFixed(1);
+  const sensorModel = dto.sensor_model || (dto.source_type === 'SIMULATED' ? 'SIMULATED' : 'INA219');
+  const isDc = dto.measurement_type === 'DC' || sensorModel.toUpperCase().includes('INA219');
 
-  // Reactive Power Q = sqrt(max(0, S^2 - P^2)) (VAR)
-  const reactivePower = +(Math.sqrt(Math.max(0, apparentPower * apparentPower - p * p))).toFixed(1);
+  const pf = isDc
+    ? null
+    : dto.power_factor !== null && dto.power_factor !== undefined
+    ? +Math.min(1.0, Math.max(0.0, dto.power_factor)).toFixed(3)
+    : null;
+  const freq = isDc
+    ? null
+    : dto.frequency_hz !== null && dto.frequency_hz !== undefined
+    ? +dto.frequency_hz.toFixed(2)
+    : null;
 
-  // Energy today: use backend energy_kwh if present, else accumulate or use previous
+  const apparentPower = isDc ? null : +(v * i).toFixed(1);
+  const reactivePower =
+    isDc || apparentPower === null
+      ? null
+      : +(Math.sqrt(Math.max(0, apparentPower * apparentPower - p * p))).toFixed(1);
+
   const energyKwh = dto.energy_kwh !== null && dto.energy_kwh !== undefined
-    ? +dto.energy_kwh.toFixed(4)
+    ? +dto.energy_kwh.toFixed(6)
     : previousReading?.energyToday ?? 0.0;
 
   const totalRunKwh = previousReading?.totalRunKwh !== undefined
@@ -165,17 +172,22 @@ export function mapBackendTelemetryToReading(
     : energyKwh;
 
   return {
-    voltage: +v.toFixed(2),
-    current: +i.toFixed(3),
-    power: +p.toFixed(1),
+    deviceId: dto.device_id,
+    sensorModel,
+    measurementType: isDc ? 'DC' : 'AC',
+    sourceType: dto.source_type,
+    voltage: +v.toFixed(3),
+    current: +i.toFixed(4),
+    power: +p.toFixed(3),
     apparentPower,
     reactivePower,
-    powerFactor: +pf.toFixed(3),
-    frequency: +freq.toFixed(2),
+    powerFactor: pf,
+    frequency: freq,
     energyToday: energyKwh,
     totalRunKwh,
-    temperatureC: previousReading?.temperatureC ?? 34.0,
-    rssiDbm: previousReading?.rssiDbm ?? -54,
+    temperatureC: previousReading?.temperatureC ?? null,
+    rssiDbm: dto.rssi_dbm ?? previousReading?.rssiDbm ?? null,
+    sequenceId: dto.sequence_id ?? undefined,
     lastUpdated: dto.timestamp ? new Date(dto.timestamp).toISOString() : new Date().toISOString(),
     isSimulated: dto.source_type === 'SIMULATED',
   };
@@ -189,15 +201,23 @@ export function mapBackendTelemetryToPacket(dto: TelemetryResponse): TelemetryPa
   const timeFormatted = !isNaN(dateObj.getTime())
     ? dateObj.toTimeString().split(' ')[0] + '.' + String(dateObj.getMilliseconds()).padStart(3, '0')
     : dto.timestamp;
+  const sensorModel = dto.sensor_model || (dto.source_type === 'SIMULATED' ? 'SIMULATED' : 'INA219');
+  const isDc = dto.measurement_type === 'DC' || sensorModel.toUpperCase().includes('INA219');
 
   return {
     id: `pkt_${dto.id}_${dto.device_id}`,
+    deviceId: dto.device_id,
+    sensorModel,
+    measurementType: isDc ? 'DC' : 'AC',
     timestamp: timeFormatted,
-    voltage: +dto.voltage_v.toFixed(2),
-    current: +dto.current_a.toFixed(3),
-    power: +dto.power_w.toFixed(1),
-    pf: +(dto.power_factor ?? 1.0).toFixed(3),
-    freq: +(dto.frequency_hz ?? 50.0).toFixed(2),
+    voltage: +dto.voltage_v.toFixed(3),
+    current: +dto.current_a.toFixed(4),
+    power: +dto.power_w.toFixed(3),
+    energyKwh: dto.energy_kwh ?? undefined,
+    pf: isDc || dto.power_factor === null || dto.power_factor === undefined ? null : +dto.power_factor.toFixed(3),
+    freq: isDc || dto.frequency_hz === null || dto.frequency_hz === undefined ? null : +dto.frequency_hz.toFixed(2),
+    rssiDbm: dto.rssi_dbm ?? null,
+    sequenceId: dto.sequence_id ?? undefined,
     status: 'VALID',
     source: dto.source_type === 'SIMULATED' ? 'SIMULATED' : 'HARDWARE',
   };

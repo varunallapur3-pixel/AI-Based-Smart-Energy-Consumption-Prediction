@@ -215,7 +215,8 @@ export const DeviceTable: React.FC<DeviceTableProps> = ({
                         {node.powerWatts.toFixed(1)} W
                       </div>
                       <div className="text-outline font-label-sm text-label-sm">
-                        {node.voltageV.toFixed(1)} V • {node.currentA.toFixed(2)} A • PF {node.powerFactor.toFixed(2)}
+                        {node.voltageV.toFixed(2)} V {node.measurementType === 'DC' ? 'DC' : 'AC'} • {node.currentA.toFixed(3)} A
+                        {node.powerFactor !== null ? ` • PF ${node.powerFactor.toFixed(2)}` : ' • DC'}
                       </div>
                     </td>
 

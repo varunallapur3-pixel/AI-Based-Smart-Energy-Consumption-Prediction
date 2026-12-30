@@ -55,20 +55,26 @@ export const DeviceInspector: React.FC<DeviceInspectorProps> = ({ node }) => {
       {/* Inspector Specs Grid */}
       <div className="grid grid-cols-2 gap-2 text-on-surface-variant font-mono font-label-sm text-label-sm">
         <div className="p-2 bg-surface-container rounded border border-white/5">
-          <div className="text-outline">AC VOLTAGE</div>
-          <div className="text-on-surface font-semibold text-body-md">{node.voltageV.toFixed(1)} V RMS</div>
+          <div className="text-outline">{node.measurementType === 'DC' ? 'DC BUS VOLTAGE' : 'AC VOLTAGE'}</div>
+          <div className="text-on-surface font-semibold text-body-md">
+            {node.voltageV.toFixed(2)} V {node.measurementType === 'DC' ? 'DC' : 'RMS'}
+          </div>
         </div>
         <div className="p-2 bg-surface-container rounded border border-white/5">
-          <div className="text-outline">LINE CURRENT</div>
-          <div className="text-on-surface font-semibold text-body-md">{node.currentA.toFixed(2)} A</div>
+          <div className="text-outline">{node.measurementType === 'DC' ? 'DC CURRENT' : 'LINE CURRENT'}</div>
+          <div className="text-on-surface font-semibold text-body-md">{node.currentA.toFixed(3)} A</div>
         </div>
         <div className="p-2 bg-surface-container rounded border border-white/5">
           <div className="text-outline">POWER FACTOR</div>
-          <div className="text-on-surface font-semibold text-body-md">{node.powerFactor.toFixed(2)} LAG</div>
+          <div className="text-on-surface font-semibold text-body-md">
+            {node.powerFactor !== null ? `${node.powerFactor.toFixed(2)} LAG` : 'Not available (DC)'}
+          </div>
         </div>
         <div className="p-2 bg-surface-container rounded border border-white/5">
-          <div className="text-outline">CT RATIO CAL</div>
-          <div className="text-secondary font-semibold text-body-md">1.000 (Nominal)</div>
+          <div className="text-outline">SENSOR DOMAIN</div>
+          <div className="text-secondary font-semibold text-body-md">
+            {node.measurementType === 'DC' ? 'INA219 I2C (DC)' : node.sensorInterface}
+          </div>
         </div>
       </div>
     </div>

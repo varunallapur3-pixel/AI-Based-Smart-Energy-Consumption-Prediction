@@ -71,6 +71,10 @@ export interface TelemetryCreate {
   power_factor?: number | null;
   frequency_hz?: number | null;
   energy_kwh?: number | null;
+  sensor_model?: string | null;
+  measurement_type?: 'DC' | 'AC' | null;
+  sequence_id?: number | null;
+  rssi_dbm?: number | null;
   source_type?: BackendSourceType | null;
   timestamp?: string | null;
 }
@@ -84,8 +88,26 @@ export interface TelemetryResponse {
   power_factor: number | null;
   frequency_hz: number | null;
   energy_kwh: number | null;
+  sensor_model?: string | null;
+  measurement_type?: 'DC' | 'AC' | null;
+  sequence_id?: number | null;
+  rssi_dbm?: number | null;
   source_type: BackendSourceType;
   timestamp: string;
+}
+
+export interface TelemetrySummaryResponse {
+  total_readings: number;
+  physical_readings: number;
+  simulated_readings: number;
+  avg_power_w: number;
+  peak_power_w: number;
+  min_power_w: number;
+  avg_voltage_v: number;
+  avg_current_a: number;
+  total_energy_kwh: number;
+  start_time: string | null;
+  end_time: string | null;
 }
 
 export interface EnergyCalculationResponse {

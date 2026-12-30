@@ -40,6 +40,10 @@ class Telemetry(Base):
     power_factor = Column(Float, nullable=True)
     frequency_hz = Column(Float, nullable=True)
     energy_kwh = Column(Float, nullable=True)
+    sensor_model = Column(String(64), nullable=True)
+    measurement_type = Column(String(8), nullable=True)
+    sequence_id = Column(Integer, nullable=True)
+    rssi_dbm = Column(Integer, nullable=True)
     source_type = Column(
         String(16),
         CheckConstraint("source_type IN ('SIMULATED', 'PHYSICAL')", name="check_telemetry_source_type"),

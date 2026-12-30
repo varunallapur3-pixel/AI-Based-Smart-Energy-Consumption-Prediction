@@ -98,8 +98,8 @@ export const DeviceManagementPage: React.FC = () => {
               ZONE_EAST_FEEDER_04
             </span>
           </div>
-          <h1 className="font-headline-lg text-headline-lg font-semibold tracking-tight text-on-surface">
-            IoT Node Fleet & Gateway Management
+          <h1 className="font-headline-lg text-2xl font-semibold tracking-tight text-on-surface">
+            Devices
           </h1>
         </div>
 
@@ -108,30 +108,30 @@ export const DeviceManagementPage: React.FC = () => {
           <button
             type="button"
             onClick={handleExportManifest}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface transition-colors font-label-sm text-label-sm font-mono shadow-sm border border-white/5"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface transition-colors text-xs font-medium border border-white/5"
           >
             <span className="material-symbols-outlined text-sm text-primary">download</span>
-            <span>EXPORT MANIFEST</span>
+            <span>Export List</span>
           </button>
           <button
             type="button"
             onClick={() => setScanModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface transition-colors font-label-sm text-label-sm font-mono shadow-sm border border-white/5"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface transition-colors text-xs font-medium border border-white/5"
           >
-            <span className="material-symbols-outlined text-sm text-secondary animate-pulse">radar</span>
-            <span>SIMULATION SWEEP</span>
+            <span className="material-symbols-outlined text-sm text-secondary">radar</span>
+            <span>Scan Network</span>
           </button>
           <button
             type="button"
             onClick={() => {
               const formEl = document.getElementById('registration-panel');
               formEl?.scrollIntoView({ behavior: 'smooth' });
-              showToast('Ready to provision virtual energy node', 'add', 'info');
+              showToast('Fill out the form below to add a device', 'add', 'info');
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary hover:bg-primary-fixed text-on-primary font-label-sm text-label-sm font-semibold transition-all shadow-[0_0_16px_rgba(76,215,246,0.3)]"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary hover:bg-primary-fixed text-on-primary text-xs font-semibold transition-all"
           >
             <span className="material-symbols-outlined text-sm">add_circle</span>
-            <span>+ REGISTER VIRTUAL NODE</span>
+            <span>Add Device</span>
           </button>
         </div>
       </div>
