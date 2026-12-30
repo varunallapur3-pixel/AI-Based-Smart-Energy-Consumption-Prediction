@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Lightbulb, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { useTelemetry } from '../contexts/TelemetryContext';
+import { PageHeader, StatusPill } from '../components/common/UiPrimitives';
 
 interface Recommendation {
   id: string;
@@ -102,47 +103,39 @@ export const SmartRecommendationsPage: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto w-full px-4 lg:px-8 py-6 space-y-6">
-      <div>
-        <div className="text-xs font-mono uppercase tracking-wider text-[#4CD7F6]">
-          RULE-BASED HEURISTICS // SENSOR-AWARE ADVISOR
-        </div>
-        <h1 className="font-headline-lg text-2xl font-semibold text-[#F1F5F9] mt-1">
-          Smart Recommendations
-        </h1>
-        <p className="text-xs text-[#94A3B8] mt-0.5">
-          Practical recommendations derived strictly from live measurements. Rule-based heuristics are clearly separated from trained AI forecasts.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="ENERGY ADVISOR"
+        title="Smart Recommendations"
+        description="Practical tips based on your live voltage, current, and power readings."
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {recommendations.map((rec) => (
           <div
             key={rec.id}
-            className="p-5 rounded-2xl bg-[#131B2E] border border-white/5 space-y-3"
+            className="p-5 rounded-2xl voltix-glass space-y-3"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
                 {rec.severity === 'warning' ? (
                   <AlertTriangle className="w-4 h-4 text-[#FFB95F]" />
                 ) : rec.severity === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 text-[#4EDEA3]" />
+                  <CheckCircle2 className="w-4 h-4 text-[#39D6C0]" />
                 ) : (
-                  <Info className="w-4 h-4 text-[#4CD7F6]" />
+                  <Info className="w-4 h-4 text-[#B7F34A]" />
                 )}
-                <h2 className="text-sm font-semibold text-[#F1F5F9]">{rec.title}</h2>
+                <h2 className="text-sm font-semibold text-[#F3F7F0]">{rec.title}</h2>
               </div>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#171F33] text-[#94A3B8] border border-white/5">
-                RULE-BASED
-              </span>
+              <StatusPill label="RULE-BASED" tone="muted" />
             </div>
 
-            <p className="text-xs text-[#94A3B8]">{rec.reason}</p>
+            <p className="text-xs text-[#8997A9]">{rec.reason}</p>
 
-            <div className="p-2.5 rounded-lg bg-[#0B1326] font-mono text-xs text-[#4CD7F6] border border-white/5">
+            <div className="p-2.5 rounded-lg bg-[#080E18] font-mono text-xs text-[#B7F34A] border border-white/5">
               {rec.measurement}
             </div>
 
-            <div className="flex items-start gap-2 text-xs text-[#F1F5F9] pt-1">
+            <div className="flex items-start gap-2 text-xs text-[#F3F7F0] pt-1">
               <Lightbulb className="w-4 h-4 text-[#FFB95F] shrink-0 mt-0.5" />
               <span>{rec.action}</span>
             </div>

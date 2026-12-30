@@ -1,8 +1,7 @@
 /**
  * VOLTIX Fleet Metric Calculation Utilities.
- * Computes fleet aggregates accurately from backend DeviceStatsResponse or fallback device lists.
- * Strictly adheres to backend statuses ('ONLINE', 'OFFLINE', 'UNKNOWN') and avoids claiming
- * fault detection when backend data only partitions by operational connectivity.
+ * Strictly separates physical hardware from simulated demo devices
+ * and never labels a registered physical device as connected when offline.
  */
 
 import { DeviceStatsResponse } from './types';
@@ -12,31 +11,35 @@ export interface FleetMetrics {
   total: number;
   simulated: number;
   physical: number;
+  physicalOnline: number;
+  physicalOffline: number;
   online: number;
   offline: number;
   unknown: number;
-  inactiveTotal: number; // offline + unknown
+  inactiveTotal: number;
 }
 
-/**
- * Calculates fleet metrics from backend DeviceStatsResponse or fallback DeviceNode list.
- */
 export function computeFleetMetrics(
   backendStats: DeviceStatsResponse | null,
-  fallbackDevices: DeviceNode[] = []
+  devices: DeviceNode[] = []
 ): FleetMetrics {
-  if (backendStats) {
-    const total = backendStats.total ?? 0;
-    const simulated = backendStats.by_type?.['SIMULATED'] ?? 0;
-    const physical = backendStats.by_type?.['PHYSICAL'] ?? 0;
-    const online = backendStats.by_status?.['ONLINE'] ?? 0;
-    const offline = backendStats.by_status?.['OFFLINE'] ?? 0;
-    const unknown = backendStats.by_status?.['UNKNOWN'] ?? 0;
+  const physicalDevices = devices.filter((d) => !d.isSimulated);
+  const simulatedDevices = devices.filter((d) => d.isSimulated);
+
+  const physicalOnline = physicalDevices.filter((d) => d.status === 'ONLINE').length;
+  const physicalOffline = physicalDevices.length - physicalOnline;
+
+  if (devices.length > 0) {
+    const online = devices.filter((d) => d.status === 'ONLINE' || d.status === 'STANDBY').length;
+    const offline = devices.filter((d) => d.status === 'OFFLINE' || d.status === 'FAULT').length;
+    const unknown = devices.filter((d) => d.status === 'UNKNOWN').length;
 
     return {
-      total,
-      simulated,
-      physical,
+      total: physicalDevices.length,
+      simulated: simulatedDevices.length,
+      physical: physicalDevices.length,
+      physicalOnline,
+      physicalOffline,
       online,
       offline,
       unknown,
@@ -44,21 +47,35 @@ export function computeFleetMetrics(
     };
   }
 
-  // Fallback computation when backend stats are unavailable
-  const total = fallbackDevices.length;
-  const simulated = fallbackDevices.filter((d) => d.isSimulated).length;
-  const physical = fallbackDevices.filter((d) => !d.isSimulated).length;
-  const online = fallbackDevices.filter((d) => d.status === 'ONLINE' || d.status === 'STANDBY').length;
-  const offline = fallbackDevices.filter((d) => d.status === 'OFFLINE' || d.status === 'FAULT').length;
-  const unknown = fallbackDevices.filter((d) => d.status === 'UNKNOWN').length;
+  if (backendStats) {
+    const simulated = backendStats.by_type?.['SIMULATED'] ?? 0;
+    const physical = backendStats.by_type?.['PHYSICAL'] ?? 0;
+    const online = backendStats.by_status?.['ONLINE'] ?? 0;
+    const offline = backendStats.by_status?.['OFFLINE'] ?? 0;
+    const unknown = backendStats.by_status?.['UNKNOWN'] ?? 0;
+
+    return {
+      total: physical,
+      simulated,
+      physical,
+      physicalOnline: 0,
+      physicalOffline: physical,
+      online,
+      offline,
+      unknown,
+      inactiveTotal: offline + unknown,
+    };
+  }
 
   return {
-    total,
-    simulated,
-    physical,
-    online,
-    offline,
-    unknown,
-    inactiveTotal: offline + unknown,
+    total: 0,
+    simulated: 0,
+    physical: 0,
+    physicalOnline: 0,
+    physicalOffline: 0,
+    online: 0,
+    offline: 0,
+    unknown: 0,
+    inactiveTotal: 0,
   };
 }

@@ -1,15 +1,26 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  FlaskConical,
+  MapPin,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Wrench,
+} from 'lucide-react';
 import { useBackendDevices } from '../hooks/useBackendDevices';
 import { useTelemetry } from '../contexts/TelemetryContext';
 import { useToast } from '../contexts/ToastContext';
-import { DeviceTable } from '../components/devices/DeviceTable';
-import { DeviceRegisterForm } from '../components/devices/DeviceRegisterForm';
-import { DeviceInspector } from '../components/devices/DeviceInspector';
 import { DeviceEditModal } from '../components/devices/DeviceEditModal';
-import { SubnetScanModal } from '../components/devices/SubnetScanModal';
-import { exportFleetManifestJson, MOCK_DISCOVERED_NODES } from '../services/deviceService';
-import { DeviceNode, ProvisionFormInput } from '../types/device';
-import { DeviceCreate, DeviceUpdate, computeFleetMetrics } from '../services/api';
+import { AddDeviceWizardModal } from '../components/devices/AddDeviceWizardModal';
+import { exportFleetManifestJson } from '../services/deviceService';
+import { DeviceNode } from '../types/device';
+import { DeviceUpdate, computeFleetMetrics, telemetryApi } from '../services/api';
+import { EmptyState, FriendlyErrorBanner } from '../components/common/StateViews';
+import { ConfirmDialog, MetricCard, PageHeader, SkeletonCard, StatusPill } from '../components/common/UiPrimitives';
 
 export const DeviceManagementPage: React.FC = () => {
   const {
@@ -25,358 +36,329 @@ export const DeviceManagementPage: React.FC = () => {
     deleteDevice,
   } = useBackendDevices();
 
-  const { selectedDevice, setSelectedDeviceId } = useTelemetry();
+  const { setSelectedDeviceId, lastBackendSyncTime } = useTelemetry();
   const { showToast } = useToast();
 
-  const [scanModalOpen, setScanModalOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [editingNode, setEditingNode] = useState<DeviceNode | null>(null);
-  const [inspectedNode, setInspectedNode] = useState<DeviceNode>(selectedDevice || devices[0]);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [showDevTools, setShowDevTools] = useState(false);
 
-  // Keep inspected node in sync when devices load
-  useEffect(() => {
-    if (devices.length > 0) {
-      const match = devices.find((d) => d.id === inspectedNode?.id) || devices[0];
-      setInspectedNode(match);
-    }
-  }, [devices]);
+  const metrics = computeFleetMetrics(backendStats, devices);
+  const physicalDevices = devices.filter((d) => !d.isSimulated);
+  const demoDevices = devices.filter((d) => d.isSimulated);
 
-  const handleExportManifest = () => {
-    exportFleetManifestJson(devices);
-    showToast(`Exported manifest.json for ${devices.length} IoT hardware nodes`, 'file_download', 'success');
+  const toggleDetails = (id: string) => {
+    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const handleClaimUnclaimed = async () => {
-    const disc = MOCK_DISCOVERED_NODES[0];
-    const newId = `VIRT_NODE_${Math.floor(Math.random() * 8999 + 1000)}`;
-    try {
-      await createDevice({
-        device_id: newId,
-        name: disc.model,
-        device_type: 'SIMULATED',
-        location: 'Facility Sub-Feeder (Emulated)',
-        status: 'ONLINE',
-        firmware_version: 'v2.1.4_STABLE',
-      });
-      showToast(`Discovered node ${newId} registered in backend!`, 'verified', 'success');
-    } catch {
-      // Error handled by hook
-    }
-  };
-
-  const handleInspect = (node: DeviceNode) => {
-    setInspectedNode(node);
-    setSelectedDeviceId(node.id);
-    showToast(`Attached telemetry stream to ${node.id} (${node.name})`, 'sensors', 'info');
-  };
-
-  const handleCreateDevice = async (data: DeviceCreate, _payload: ProvisionFormInput) => {
-    await createDevice(data);
+  const confirmDeleteDevice = async () => {
+    if (!pendingDeleteId) return;
+    const id = pendingDeleteId;
+    setPendingDeleteId(null);
+    await deleteDevice(id);
   };
 
   const handleSaveEdit = async (deviceId: string, updateData: DeviceUpdate) => {
     await updateDevice(deviceId, updateData);
   };
 
-  const handleDeleteDevice = async (deviceId: string) => {
-    await deleteDevice(deviceId);
+  const handleAddDemoDevice = async () => {
+    const newId = `DEMO_NODE_${Math.floor(Math.random() * 899 + 100)}`;
+    try {
+      await createDevice({
+        device_id: newId,
+        name: 'Virtual Demo Meter',
+        device_type: 'SIMULATED',
+        location: 'Demo Sandbox',
+        status: 'ONLINE',
+        firmware_version: 'sim-1.0',
+      });
+      await telemetryApi.simulateReadings(newId, 20, 5);
+      showToast(`Created demo device ${newId} with 20 sample readings`, 'check_circle', 'success');
+    } catch {
+      // Handled by hook
+    }
   };
 
-  // Accurately compute fleet metrics without falsely claiming backend fault detection
-  const metrics = computeFleetMetrics(backendStats, devices);
-
   return (
-    <div className="p-space-md lg:p-margin-desktop space-y-space-lg">
-      {/* Top Fleet Breadcrumbs & Quick Telemetry Metrics */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-space-md">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="font-label-sm text-label-sm uppercase tracking-widest text-primary font-mono">
-              TELEMETRY GATEWAY // FLEET CONTROL
-            </span>
-            <span className="text-outline-variant font-label-sm">•</span>
-            <span className="font-label-sm text-label-sm text-on-surface-variant font-mono">
-              ZONE_EAST_FEEDER_04
-            </span>
-          </div>
-          <h1 className="font-headline-lg text-2xl font-semibold tracking-tight text-on-surface">
-            Devices
-          </h1>
-        </div>
+    <div className="max-w-7xl mx-auto w-full px-4 lg:px-8 py-6 space-y-6">
+      <PageHeader
+        eyebrow="CONNECTED HARDWARE"
+        title="Your Devices"
+        description="Manage your physical energy monitors and view live connection status."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => void fetchDevices()}
+              aria-label="Refresh devices"
+              className="p-2.5 rounded-xl bg-[#111C29] hover:bg-[#192638] text-[#8997A9] hover:text-[#F3F7F0] border border-white/10"
+            >
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setWizardOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#B7F34A] text-[#080E18] text-xs font-semibold hover:opacity-90 transition-opacity"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Device</span>
+            </button>
+          </>
+        }
+      />
 
-        {/* Action Cluster */}
-        <div className="flex flex-wrap items-center gap-space-sm">
-          <button
-            type="button"
-            onClick={handleExportManifest}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface transition-colors text-xs font-medium border border-white/5"
-          >
-            <span className="material-symbols-outlined text-sm text-primary">download</span>
-            <span>Export List</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setScanModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface transition-colors text-xs font-medium border border-white/5"
-          >
-            <span className="material-symbols-outlined text-sm text-secondary">radar</span>
-            <span>Scan Network</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const formEl = document.getElementById('registration-panel');
-              formEl?.scrollIntoView({ behavior: 'smooth' });
-              showToast('Fill out the form below to add a device', 'add', 'info');
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary hover:bg-primary-fixed text-on-primary text-xs font-semibold transition-all"
-          >
-            <span className="material-symbols-outlined text-sm">add_circle</span>
-            <span>Add Device</span>
-          </button>
-        </div>
+      {!backendOnline && backendError && (
+        <FriendlyErrorBanner
+          rawError={backendError}
+          lastSyncTime={lastBackendSyncTime}
+          onRetry={() => void fetchDevices()}
+          isRetrying={isLoading}
+        />
+      )}
+
+      {/* Simple 3-Card Physical Fleet Summary (Demo devices excluded) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <MetricCard
+          label="Registered Devices"
+          value={String(metrics.physical)}
+          subtitle="Physical hardware saved in database"
+          accentColor="#F3F7F0"
+        />
+        <MetricCard
+          label="Online"
+          value={String(metrics.physicalOnline)}
+          subtitle="Actively reporting live data"
+          accentColor="#B7F34A"
+          badge={<StatusPill label="LIVE" tone={metrics.physicalOnline > 0 ? 'nominal' : 'muted'} />}
+        />
+        <MetricCard
+          label="Offline"
+          value={String(metrics.physicalOffline)}
+          subtitle="Not currently sending telemetry"
+          accentColor={metrics.physicalOffline > 0 ? '#8997A9' : '#39D6C0'}
+        />
       </div>
 
-      {/* Backend Disconnection / Error Notice */}
-      {!backendOnline && (
-        <div className="p-space-md rounded-xl bg-error-container/20 border border-error/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-md animate-in fade-in duration-200">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-error/20 flex items-center justify-center text-error shrink-0">
-              <span className="material-symbols-outlined text-2xl">cloud_off</span>
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-label-sm text-label-sm font-mono font-semibold text-error uppercase">
-                  FASTAPI BACKEND DISCONNECTED
-                </span>
-                <span className="h-2 w-2 rounded-full bg-error"></span>
+      {/* Physical Devices Grid */}
+      {isLoading && devices.length === 0 ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <SkeletonCard lines={4} />
+          <SkeletonCard lines={4} />
+        </div>
+      ) : physicalDevices.length === 0 ? (
+        <EmptyState
+          title="No Physical Devices Yet"
+          description="Click Add Device to connect your ESP32 + INA219 energy monitor in 5 simple steps."
+          actionLabel="Add Device"
+          onAction={() => setWizardOpen(true)}
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {physicalDevices.map((dev) => {
+            const isOnline = dev.status === 'ONLINE';
+            const isExpanded = Boolean(expandedIds[dev.id]);
+            const hasValidReadings = isOnline && (dev.voltageV > 0 || dev.currentA > 0 || dev.powerWatts > 0);
+
+            return (
+              <div
+                key={dev.id}
+                className="p-5 rounded-2xl voltix-glass space-y-4 hover:border-white/15 transition-colors"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-[#192638] flex items-center justify-center text-[#B7F34A] shrink-0">
+                      <Cpu className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-base font-semibold text-[#F3F7F0]">{dev.name}</h2>
+                        <StatusPill
+                          label={isOnline ? 'ONLINE' : 'OFFLINE'}
+                          tone={isOnline ? 'nominal' : 'muted'}
+                          dot
+                        />
+                      </div>
+                      <div className="text-xs text-[#8997A9] flex items-center gap-1.5 mt-0.5">
+                        <MapPin className="w-3.5 h-3.5" />
+                        <span>{dev.location}</span>
+                        <span>•</span>
+                        <span>{dev.sensorInterface}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDeviceId(dev.id);
+                      showToast(`Selected ${dev.name}`, 'check_circle', 'info');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[#192638] hover:bg-[#22324a] text-xs font-medium text-[#B7F34A] border border-white/10"
+                  >
+                    Select
+                  </button>
+                </div>
+
+                {/* Live Readings (only when actually online & valid) */}
+                {hasValidReadings ? (
+                  <div className="grid grid-cols-3 gap-2 font-mono text-xs">
+                    <div className="p-3 rounded-xl bg-[#080E18] border border-white/5">
+                      <div className="text-[#8997A9] text-[10px]">POWER</div>
+                      <div className="text-sm font-bold text-[#FFB95F] mt-0.5">{dev.powerWatts.toFixed(3)} W</div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#080E18] border border-white/5">
+                      <div className="text-[#8997A9] text-[10px]">VOLTAGE</div>
+                      <div className="text-sm font-bold text-[#39D6C0] mt-0.5">{dev.voltageV.toFixed(2)} V</div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#080E18] border border-white/5">
+                      <div className="text-[#8997A9] text-[10px]">CURRENT</div>
+                      <div className="text-sm font-bold text-[#B7F34A] mt-0.5">{dev.currentA.toFixed(3)} A</div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-[#080E18] border border-white/5 text-xs text-[#8997A9]">
+                    No live readings right now. Connect your device to start streaming.
+                  </div>
+                )}
+
+                {/* Expandable Advanced Details */}
+                <div className="pt-2 border-t border-white/[0.05] flex items-center justify-between text-xs">
+                  <button
+                    type="button"
+                    onClick={() => toggleDetails(dev.id)}
+                    className="inline-flex items-center gap-1 text-[#8997A9] hover:text-[#F3F7F0]"
+                  >
+                    {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    <span>Advanced Details</span>
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingNode(dev)}
+                      aria-label={`Edit ${dev.name}`}
+                      className="p-1.5 rounded-lg bg-[#192638] text-[#8997A9] hover:text-[#F3F7F0]"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingDeleteId(dev.id)}
+                      aria-label={`Remove ${dev.name}`}
+                      className="p-1.5 rounded-lg bg-[#192638] text-[#FF6B6B] hover:bg-[#FF6B6B]/15"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {isExpanded && (
+                  <div className="p-3 rounded-xl bg-[#080E18] border border-white/5 grid grid-cols-2 gap-2 text-[11px] font-mono text-[#8997A9]">
+                    <div>ID: <span className="text-[#F3F7F0]">{dev.id}</span></div>
+                    <div>Firmware: <span className="text-[#F3F7F0]">{dev.firmwareVersion}</span></div>
+                    <div>IP: <span className="text-[#F3F7F0]">{dev.ip || '--'}</span></div>
+                    <div>MAC: <span className="text-[#F3F7F0]">{dev.mac || '--'}</span></div>
+                  </div>
+                )}
               </div>
-              <p className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
-                {backendError || 'Unable to reach backend at /api/devices. Displaying fallback simulated fleet.'}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={fetchDevices}
-            disabled={isLoading}
-            className="px-3.5 py-1.5 rounded-lg bg-error text-on-error font-label-sm text-label-sm font-mono font-semibold hover:opacity-90 transition-opacity shrink-0 flex items-center gap-1.5 disabled:opacity-50"
-          >
-            <span className={`material-symbols-outlined text-sm ${isLoading ? 'animate-spin' : ''}`}>
-              refresh
-            </span>
-            <span>RETRY CONNECTION</span>
-          </button>
+            );
+          })}
         </div>
       )}
 
-      {/* Status Ticker & Metric Strip (4 Columns) */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-space-md">
-        <div className="p-space-md rounded-xl bg-surface-container-low shadow-sm flex items-center justify-between border border-white/5">
-          <div>
-            <div className="font-label-sm text-label-sm font-mono uppercase text-on-surface-variant">
-              TOTAL PROVISIONED
+      {/* Clearly Separated Demo Mode Section */}
+      <div className="p-5 rounded-2xl bg-[#111C29] border border-[#FFB95F]/25 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[#FFB95F]/15 flex items-center justify-center text-[#FFB95F] shrink-0">
+              <FlaskConical className="w-5 h-5" />
             </div>
-            <div className="font-headline-lg text-headline-lg font-semibold text-on-surface mt-1 font-mono">
-              {metrics.total} <span className="font-label-sm text-label-sm font-normal text-outline">NODES</span>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-[#F3F7F0]">Demo Mode Devices</h2>
+                <StatusPill label={`${demoDevices.length} SIMULATED`} tone="warning" />
+              </div>
+              <p className="text-xs text-[#8997A9] mt-0.5">
+                Simulated devices are for testing charts and AI without hardware. They never count as real hardware.
+              </p>
             </div>
           </div>
-          <div className="w-10 h-10 rounded-lg bg-surface-container flex items-center justify-center text-primary">
-            <span className="material-symbols-outlined text-2xl">memory</span>
-          </div>
-        </div>
 
-        <div className="p-space-md rounded-xl bg-surface-container-low shadow-sm flex items-center justify-between border border-white/5">
-          <div>
-            <div className="font-label-sm text-label-sm font-mono uppercase text-secondary">
-              EMULATED TELEMETRY
-            </div>
-            <div className="font-headline-lg text-headline-lg font-semibold text-secondary mt-1 font-mono">
-              {metrics.simulated} <span className="font-label-sm text-label-sm font-normal text-secondary-container">SIMULATED</span>
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-lg bg-secondary/10 flex items-center justify-center text-secondary">
-            <span className="material-symbols-outlined text-2xl">sensors</span>
-          </div>
-        </div>
-
-        <div className="p-space-md rounded-xl bg-surface-container-low shadow-sm flex items-center justify-between border border-white/5">
-          <div>
-            <div className="font-label-sm text-label-sm font-mono uppercase text-tertiary">
-              PHYSICAL HARDWARE
-            </div>
-            <div className="font-headline-lg text-headline-lg font-semibold text-tertiary mt-1 font-mono">
-              {metrics.physical} <span className="font-label-sm text-label-sm font-normal text-tertiary-container">CONNECTED</span>
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-lg bg-tertiary/10 flex items-center justify-center text-tertiary">
-            <span className="material-symbols-outlined text-2xl">link_off</span>
-          </div>
-        </div>
-
-        <div className="p-space-md rounded-xl bg-surface-container-low shadow-sm flex items-center justify-between border border-white/5">
-          <div>
-            <div className="font-label-sm text-label-sm font-mono uppercase text-on-surface-variant">
-              OFFLINE / UNKNOWN
-            </div>
-            <div className="font-headline-lg text-headline-lg font-semibold text-on-surface mt-1 font-mono">
-              {metrics.inactiveTotal} <span className="font-label-sm text-label-sm font-normal text-outline">NODES</span>
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-lg bg-surface-container flex items-center justify-center text-outline">
-            <span className="material-symbols-outlined text-2xl">power_off</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Discovery Notification Banner */}
-      <div className="p-space-md rounded-xl bg-surface-container-low shadow-md flex flex-col md:flex-row md:items-center justify-between gap-space-md relative overflow-hidden border border-white/5">
-        <div className="absolute -right-12 -top-12 w-48 h-48 bg-primary/5 rounded-full blur-2xl pointer-events-none"></div>
-        <div className="flex items-start gap-space-md z-10">
-          <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0 mt-0.5 border border-primary/20">
-            <span className="material-symbols-outlined text-xl">wifi_find</span>
-          </div>
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="font-label-sm text-label-sm font-mono font-semibold text-primary uppercase">
-                Virtual Bus Simulation Probe
-              </span>
-              <span className="h-1.5 w-1.5 rounded-full bg-secondary animate-ping"></span>
-              <span className="font-label-sm text-label-sm text-on-surface-variant font-mono">
-                Virtual Bus Space (Simulated)
-              </span>
-            </div>
-            <p className="font-body-sm text-body-sm text-on-surface-variant max-w-3xl">
-              Virtual discovery sweeps synthetic node registers. No physical mDNS, UDP, or ARP packets are broadcast in simulation mode.
-            </p>
-          </div>
-        </div>
-
-        {/* Live Discovery Prompt Badge */}
-        <div className="z-10 flex items-center gap-space-sm bg-surface-container p-2 rounded-lg shrink-0 border border-white/5">
-          <div className="flex flex-col text-left">
-            <span className="font-label-sm text-label-sm text-secondary font-mono font-semibold">
-              1 UNCLAIMED VIRTUAL NODE
-            </span>
-            <span className="font-label-sm text-label-sm text-on-surface-variant font-mono">
-              VIRT-BUS-142 [Virtual CT Node]
-            </span>
-          </div>
           <button
             type="button"
-            onClick={handleClaimUnclaimed}
             disabled={isMutating}
-            className="px-3 py-1.5 bg-secondary-container hover:bg-secondary text-on-secondary rounded font-label-sm text-label-sm font-semibold transition-all flex items-center gap-1 shadow-sm disabled:opacity-50"
+            onClick={() => void handleAddDemoDevice()}
+            className="px-3.5 py-2 rounded-xl bg-[#192638] hover:bg-[#22324a] text-[#FFB95F] border border-[#FFB95F]/30 text-xs font-semibold shrink-0 disabled:opacity-50"
           >
-            <span>+ Add Virtual Node</span>
-            <span className="material-symbols-outlined text-xs">arrow_forward</span>
+            + Create Demo Device
           </button>
         </div>
+
+        {demoDevices.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {demoDevices.map((d) => (
+              <div
+                key={d.id}
+                className="p-3.5 rounded-xl bg-[#080E18] border border-white/5 flex items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold text-[#F3F7F0] truncate">{d.name}</div>
+                  <div className="font-mono text-[11px] text-[#8997A9] truncate">{d.id} • SIMULATED</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteId(d.id)}
+                  aria-label={`Delete demo device ${d.id}`}
+                  className="p-1.5 rounded-lg text-[#FF6B6B] hover:bg-[#FF6B6B]/15"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* Main Grid: Fleet Table + Registration Drawer / Health Sidebar */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-space-lg items-start">
-        {/* Primary Fleet Table & Diagnostics (8 cols) */}
-        <div className="xl:col-span-8 flex flex-col gap-space-md">
-          <DeviceTable
-            devices={devices}
-            onInspect={handleInspect}
-            onEdit={(node) => setEditingNode(node)}
-            onDelete={handleDeleteDevice}
-            onRefresh={fetchDevices}
-            isLoading={isLoading}
-            isBackendConnected={backendOnline}
-          />
+      {/* Collapsible Developer Tools */}
+      <div className="rounded-2xl voltix-glass overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowDevTools((p) => !p)}
+          className="w-full px-5 py-3.5 flex items-center justify-between text-xs font-mono text-[#8997A9] hover:text-[#F3F7F0]"
+        >
+          <span className="flex items-center gap-2">
+            <Wrench className="w-4 h-4" />
+            <span>Developer Tools (Manifest Export & Diagnostics)</span>
+          </span>
+          {showDevTools ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+        </button>
 
-          {/* Subnet Diagnostics & Latency Logs Panel */}
-          <div className="rounded-xl bg-surface-container-low shadow-md p-space-md space-y-space-md border border-white/5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-secondary text-xl">network_check</span>
-                <h3 className="font-headline-md text-headline-md font-semibold text-on-surface">
-                  Subnet Diagnostics & Latency Logs
-                </h3>
-              </div>
-              <span className="font-label-sm text-label-sm font-mono text-outline">
-                Real-time WebSocket & MQTT QOS
-              </span>
-            </div>
-
-            {/* Diagnostic Metrics Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-space-sm">
-              <div className="bg-surface-container p-3 rounded-lg flex items-center justify-between border border-white/5">
-                <div>
-                  <div className="font-label-sm text-label-sm font-mono text-outline">
-                    MQTT BROKER RTT
-                  </div>
-                  <div className="font-headline-md text-headline-md text-primary font-mono mt-0.5">
-                    14.2 ms
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-primary text-2xl">speed</span>
-              </div>
-              <div className="bg-surface-container p-3 rounded-lg flex items-center justify-between border border-white/5">
-                <div>
-                  <div className="font-label-sm text-label-sm font-mono text-outline">
-                    PACKET LOSS (24H)
-                  </div>
-                  <div className="font-headline-md text-headline-md text-secondary font-mono mt-0.5">
-                    0.018 %
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-secondary text-2xl">check_circle</span>
-              </div>
-              <div className="bg-surface-container p-3 rounded-lg flex items-center justify-between border border-white/5">
-                <div>
-                  <div className="font-label-sm text-label-sm font-mono text-outline">
-                    HEARTBEAT DROP TIMEOUTS
-                  </div>
-                  <div className="font-headline-md text-headline-md text-on-surface font-mono mt-0.5">
-                    0 DROPS
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-outline text-2xl">signal_cellular_alt</span>
-              </div>
-            </div>
-
-            {/* Console-Style Event Timeline (Simulated Stream) */}
-            <div className="bg-surface-container-lowest p-space-sm rounded-lg font-mono font-label-sm text-label-sm space-y-1.5 overflow-x-auto max-h-44 border border-white/5">
-              <div className="text-on-surface-variant flex items-center gap-2">
-                <span className="text-outline">[14:32:01.218]</span>
-                <span className="text-secondary font-semibold">SIM_ACK</span>
-                <span>Virtual loopback response received: simulated VIRT_NODE_01 (Synthetic ADC matrix nominal)</span>
-              </div>
-              <div className="text-on-surface-variant flex items-center gap-2">
-                <span className="text-outline">[14:31:55.004]</span>
-                <span className="text-primary font-semibold">VIRT_SWEEP</span>
-                <span>Simulated bus sweep completed: emulated identifier VIRT-MAC-7F90 available to add</span>
-              </div>
-              <div className="text-on-surface-variant flex items-center gap-2">
-                <span className="text-outline">[14:30:12.784]</span>
-                <span className="text-tertiary font-semibold">SIM_WARN</span>
-                <span>VIRT_NODE_03 simulated RF RSSI dropped to -78 dBm. Channel 6 noise floor modeled.</span>
-              </div>
-              <div className="text-on-surface-variant flex items-center gap-2">
-                <span className="text-outline">[14:28:44.110]</span>
-                <span className="text-secondary font-semibold">SIM_INFO</span>
-                <span>Synthetic PZEM telemetry accumulator: simulated energy load 342.1 kWh.</span>
-              </div>
-            </div>
+        {showDevTools && (
+          <div className="px-5 pb-4 pt-1 border-t border-white/5 flex flex-wrap items-center gap-3 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                exportFleetManifestJson(devices);
+                showToast('Exported fleet manifest JSON', 'download', 'success');
+              }}
+              className="px-3 py-2 rounded-xl bg-[#192638] text-[#F3F7F0] border border-white/10"
+            >
+              Export Fleet JSON
+            </button>
           </div>
-        </div>
-
-        {/* Right Sidebar: Provision Form + Inspector (4 cols) */}
-        <div className="xl:col-span-4 flex flex-col gap-space-md">
-          <div id="registration-panel">
-            <DeviceRegisterForm
-              onSubmitDevice={handleCreateDevice}
-              isSubmitting={isMutating}
-            />
-          </div>
-          {inspectedNode && <DeviceInspector node={inspectedNode} />}
-        </div>
+        )}
       </div>
 
-      <SubnetScanModal isOpen={scanModalOpen} onClose={() => setScanModalOpen(false)} />
+      <AddDeviceWizardModal
+        isOpen={wizardOpen}
+        onClose={() => setWizardOpen(false)}
+        onRegisterBackend={async (data) => {
+          await createDevice(data);
+        }}
+      />
 
       <DeviceEditModal
         isOpen={Boolean(editingNode)}
@@ -384,6 +366,15 @@ export const DeviceManagementPage: React.FC = () => {
         node={editingNode}
         onSave={handleSaveEdit}
         isSubmitting={isMutating}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteId)}
+        title="Remove Device"
+        message={`Are you sure you want to remove "${pendingDeleteId}" and its stored readings?`}
+        confirmLabel="Remove"
+        onConfirm={() => void confirmDeleteDevice()}
+        onCancel={() => setPendingDeleteId(null)}
       />
     </div>
   );

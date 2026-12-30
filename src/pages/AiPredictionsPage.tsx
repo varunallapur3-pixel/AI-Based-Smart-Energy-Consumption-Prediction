@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BrainCircuit,
@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import {
   CartesianGrid,
+  Legend,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -23,7 +24,11 @@ import {
   AnomalyResponse,
   ForecastResponse,
   ModelStatusResponse,
+  telemetryApi,
+  TelemetryResponse,
 } from '../services/api';
+import { EmptyState, FriendlyErrorBanner } from '../components/common/StateViews';
+import { PageHeader, SkeletonCard, StatusPill } from '../components/common/UiPrimitives';
 
 export const AiPredictionsPage: React.FC = () => {
   const { devices, selectedDeviceId, setSelectedDeviceId } = useTelemetry();
@@ -33,6 +38,7 @@ export const AiPredictionsPage: React.FC = () => {
   const [modelStatus, setModelStatus] = useState<ModelStatusResponse | null>(null);
   const [forecast, setForecast] = useState<ForecastResponse | null>(null);
   const [anomalies, setAnomalies] = useState<AnomalyResponse | null>(null);
+  const [recentHistory, setRecentHistory] = useState<TelemetryResponse[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [training, setTraining] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -43,11 +49,14 @@ export const AiPredictionsPage: React.FC = () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const status = await aiApi.getModelStatus(selectedDeviceId);
+      const [status, history] = await Promise.all([
+        aiApi.getModelStatus(selectedDeviceId),
+        telemetryApi.listTelemetry({ device_id: selectedDeviceId, limit: 15, order: 'desc' }).catch(() => []),
+      ]);
       setModelStatus(status);
+      setRecentHistory([...history].reverse());
 
-      const isTrained = status.forecast_model_status === 'ready';
-      if (isTrained) {
+      if (status.forecast_model_status === 'ready') {
         const [fc, anom] = await Promise.all([
           aiApi.getForecast(selectedDeviceId, horizon),
           aiApi.getAnomalies(selectedDeviceId, { limit: 20 }),
@@ -87,110 +96,110 @@ export const AiPredictionsPage: React.FC = () => {
     }
   };
 
-  const forecastChartData =
-    forecast?.forecast.map((pt) => ({
-      step: `+${pt.step}`,
-      time: new Date(pt.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      predicted: +pt.predicted_power_w.toFixed(3),
-    })) || [];
+  // Combine historical measurements and forecasted values into one continuous comparison chart
+  const comparisonChartData = useMemo(() => {
+    const histPoints = recentHistory.map((r) => ({
+      time: new Date(r.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      historical: +r.power_w.toFixed(3),
+      predicted: null as number | null,
+    }));
+
+    const fcPoints =
+      forecast?.forecast.map((pt) => ({
+        time: new Date(pt.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        historical: null as number | null,
+        predicted: +pt.predicted_power_w.toFixed(3),
+      })) || [];
+
+    return [...histPoints, ...fcPoints];
+  }, [recentHistory, forecast]);
+
+  const isTrained = modelStatus?.forecast_model_status === 'ready';
 
   return (
     <div className="max-w-7xl mx-auto w-full px-4 lg:px-8 py-6 space-y-6">
-      {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <PageHeader
+        eyebrow="SMART FORECASTING"
+        title="Energy Forecasts & Anomalies"
+        description="Predictions are learned directly from your device's stored readings (requires at least 15 samples)."
+        actions={
+          <>
+            <select
+              aria-label="Target device"
+              value={selectedDeviceId}
+              onChange={(e) => setSelectedDeviceId(e.target.value)}
+              className="px-3 py-2 rounded-xl bg-[#111C29] border border-white/10 text-xs font-mono text-[#F3F7F0]"
+            >
+              {devices.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.id} ({d.isSimulated ? 'SIMULATED' : 'PHYSICAL'})
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Forecast horizon"
+              value={horizon}
+              onChange={(e) => setHorizon(Number(e.target.value))}
+              className="px-3 py-2 rounded-xl bg-[#111C29] border border-white/10 text-xs font-mono text-[#F3F7F0]"
+            >
+              <option value={5}>5 Steps</option>
+              <option value={10}>10 Steps</option>
+              <option value={20}>20 Steps</option>
+            </select>
+
+            <button
+              type="button"
+              disabled={training}
+              onClick={() => void handleTrain()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#B7F34A] text-[#080E18] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>{training ? 'Training...' : 'Train / Retrain Model'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void loadAiData()}
+              aria-label="Refresh AI status"
+              className="p-2 rounded-xl bg-[#111C29] border border-white/10 text-[#8997A9] hover:text-[#F3F7F0]"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </>
+        }
+      />
+
+      {/* Model Readiness Banner */}
+      <div className="p-5 rounded-2xl voltix-glass grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
         <div>
-          <div className="text-xs font-mono uppercase tracking-wider text-[#4CD7F6]">
-            SCIKIT-LEARN ENGINE // RANDOM FOREST & ISOLATION FOREST
-          </div>
-          <h1 className="font-headline-lg text-2xl font-semibold text-[#F1F5F9] mt-1">
-            AI Predictions & Anomaly Detection
-          </h1>
-          <p className="text-xs text-[#94A3B8] mt-0.5">
-            Real backend ML inference. Requires at least 15 stored telemetry samples for the selected device before training.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Target device"
-            value={selectedDeviceId}
-            onChange={(e) => setSelectedDeviceId(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-[#131B2E] border border-white/10 text-xs font-mono text-[#F1F5F9]"
-          >
-            {devices.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.id} ({d.isSimulated ? 'SIMULATED' : 'PHYSICAL'})
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Forecast horizon"
-            value={horizon}
-            onChange={(e) => setHorizon(Number(e.target.value))}
-            className="px-3 py-2 rounded-xl bg-[#131B2E] border border-white/10 text-xs font-mono text-[#F1F5F9]"
-          >
-            <option value={5}>5 Steps</option>
-            <option value={10}>10 Steps</option>
-            <option value={20}>20 Steps</option>
-          </select>
-
-          <button
-            type="button"
-            disabled={training}
-            onClick={() => void handleTrain()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#4CD7F6] text-[#0B1326] text-xs font-semibold disabled:opacity-50"
-          >
-            <Play className="w-3.5 h-3.5" />
-            <span>{training ? 'Training...' : 'Train / Retrain Model'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void loadAiData()}
-            className="p-2 rounded-xl bg-[#131B2E] border border-white/10 text-[#94A3B8] hover:text-[#F1F5F9]"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
-
-      {/* Model Readiness & Transparency Banner */}
-      <div className="p-5 rounded-2xl bg-[#131B2E] border border-white/5 grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
-        <div>
-          <div className="font-mono text-[#94A3B8]">TRAINING STATUS</div>
-          <div className="mt-1 flex items-center gap-1.5 font-semibold text-sm">
-            {modelStatus?.forecast_model_status === 'ready' ? (
-              <>
-                <CheckCircle2 className="w-4 h-4 text-[#4EDEA3]" />
-                <span className="text-[#4EDEA3]">Trained</span>
-              </>
+          <div className="font-mono text-[#8997A9]">TRAINING STATUS</div>
+          <div className="mt-1.5">
+            {isTrained ? (
+              <StatusPill label="TRAINED" tone="nominal" icon={<CheckCircle2 className="w-3 h-3" />} />
             ) : (
-              <>
-                <AlertTriangle className="w-4 h-4 text-[#FFB95F]" />
-                <span className="text-[#FFB95F]">Not Trained</span>
-              </>
+              <StatusPill label="NOT TRAINED" tone="warning" icon={<AlertTriangle className="w-3 h-3" />} />
             )}
           </div>
         </div>
 
         <div>
-          <div className="font-mono text-[#94A3B8]">DATASET SOURCE</div>
-          <div className="mt-1 font-mono text-[#F1F5F9] font-semibold">
+          <div className="font-mono text-[#8997A9]">DATASET SOURCE</div>
+          <div className="mt-1.5 font-mono text-[#F3F7F0] font-semibold">
             {selectedDeviceId} ({selectedDev?.isSimulated ? 'SIMULATED' : 'PHYSICAL'})
           </div>
         </div>
 
         <div>
-          <div className="font-mono text-[#94A3B8]">TRAINING SAMPLES</div>
-          <div className="mt-1 font-mono text-[#F1F5F9] font-semibold">
+          <div className="font-mono text-[#8997A9]">TRAINING SAMPLES</div>
+          <div className="mt-1.5 font-mono text-[#F3F7F0] font-semibold">
             {modelStatus?.training_sample_count ?? 0} samples
           </div>
         </div>
 
         <div>
-          <div className="font-mono text-[#94A3B8]">CHRONOLOGICAL MAE</div>
-          <div className="mt-1 font-mono text-[#4CD7F6] font-semibold">
+          <div className="font-mono text-[#8997A9]">CHRONOLOGICAL MAE</div>
+          <div className="mt-1.5 font-mono text-[#B7F34A] font-semibold">
             {modelStatus?.evaluation_metrics?.forecasting
               ? `${modelStatus.evaluation_metrics.forecasting.mae.toFixed(3)} W`
               : 'N/A'}
@@ -199,63 +208,72 @@ export const AiPredictionsPage: React.FC = () => {
       </div>
 
       {errorMsg && (
-        <div className="p-4 rounded-xl bg-[#FF6B6B]/10 border border-[#FF6B6B]/30 text-xs text-[#FF6B6B]">
-          {errorMsg} (Ensure the device is registered in the backend and FastAPI is running.)
-        </div>
+        <FriendlyErrorBanner
+          rawError={errorMsg}
+          onRetry={() => void loadAiData()}
+          isRetrying={loading}
+        />
       )}
 
-      {modelStatus?.forecast_model_status !== 'ready' ? (
-        <div className="p-10 rounded-2xl bg-[#131B2E] border border-white/5 text-center space-y-2">
-          <BrainCircuit className="w-8 h-8 text-[#4CD7F6] mx-auto opacity-75" />
-          <div className="text-sm font-semibold text-[#F1F5F9]">Model Not Trained for {selectedDeviceId}</div>
-          <p className="text-xs text-[#94A3B8] max-w-lg mx-auto">
-            A few seconds of live INA219 readings are not sufficient for reliable forecasting. Collect at least 15 stored telemetry samples, then click <strong>Train / Retrain Model</strong> above.
-          </p>
+      {loading && !modelStatus ? (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <SkeletonCard lines={5} />
+          <SkeletonCard lines={5} />
         </div>
+      ) : !isTrained ? (
+        <EmptyState
+          title={`Model Not Trained for ${selectedDeviceId}`}
+          description="Collect at least 15 stored telemetry readings from your device, then click Train / Retrain Model above. A few seconds of readings are insufficient for reliable forecasting."
+          actionLabel="Train / Retrain Model"
+          onAction={() => void handleTrain()}
+        />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Forecast Chart */}
-          <div className="p-5 rounded-2xl bg-[#131B2E] border border-white/5 space-y-3">
+          {/* Historical vs Predicted Chart */}
+          <div className="p-5 rounded-2xl voltix-glass space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="font-headline-md text-base font-semibold text-[#F1F5F9]">
-                  Predicted Power Consumption (W)
+                <h2 className="font-headline-md text-base font-semibold text-[#F3F7F0]">
+                  Historical vs. Forecasted Power (W)
                 </h2>
-                <p className="text-xs text-[#94A3B8]">{forecast?.disclaimer}</p>
+                <p className="text-xs text-[#8997A9]">{forecast?.disclaimer}</p>
               </div>
-              <Cpu className="w-4 h-4 text-[#4CD7F6]" />
+              <Cpu className="w-4 h-4 text-[#B7F34A]" />
             </div>
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={forecastChartData}>
+                <LineChart data={comparisonChartData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="time" stroke="#94A3B8" fontSize={10} />
-                  <YAxis stroke="#94A3B8" fontSize={11} />
-                  <Tooltip contentStyle={{ backgroundColor: '#171F33', borderColor: '#334155', fontSize: 12 }} />
-                  <Line type="monotone" dataKey="predicted" stroke="#4CD7F6" strokeWidth={2} name="Predicted (W)" />
+                  <XAxis dataKey="time" stroke="#8997A9" fontSize={10} />
+                  <YAxis stroke="#8997A9" fontSize={11} />
+                  <Tooltip contentStyle={{ backgroundColor: '#192638', borderColor: '#334155', fontSize: 12 }} />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  <Line type="monotone" dataKey="historical" stroke="#39D6C0" strokeWidth={2} name="Historical (W)" connectNulls={false} />
+                  <Line type="monotone" dataKey="predicted" stroke="#B7F34A" strokeDasharray="5 5" strokeWidth={2} name="Forecasted (W)" connectNulls={false} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
           </div>
 
           {/* Explainable Anomalies */}
-          <div className="p-5 rounded-2xl bg-[#131B2E] border border-white/5 space-y-3">
+          <div className="p-5 rounded-2xl voltix-glass space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="font-headline-md text-base font-semibold text-[#F1F5F9]">
+              <h2 className="font-headline-md text-base font-semibold text-[#F3F7F0]">
                 Detected Statistical Anomalies ({anomalies?.anomalies.length ?? 0})
               </h2>
+              <BrainCircuit className="w-4 h-4 text-[#FFB95F]" />
             </div>
             {anomalies && anomalies.anomalies.length > 0 ? (
               <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                 {anomalies.anomalies.map((a, idx) => (
-                  <div key={idx} className="p-3 rounded-xl bg-[#0B1326] border border-white/5 text-xs space-y-1">
+                  <div key={idx} className="p-3 rounded-xl bg-[#080E18] border border-white/5 text-xs space-y-1">
                     <div className="flex justify-between font-mono">
                       <span className="text-[#FFB95F] font-semibold">
-                        Score: {a.anomaly_score.toFixed(2)}
+                        Anomaly Score: {a.anomaly_score.toFixed(2)}
                       </span>
-                      <span className="text-[#94A3B8]">{new Date(a.timestamp).toLocaleTimeString()}</span>
+                      <span className="text-[#8997A9]">{new Date(a.timestamp).toLocaleTimeString()}</span>
                     </div>
-                    <div className="text-[#F1F5F9]">
+                    <div className="text-[#F3F7F0]">
                       {a.contributing_factors.length > 0
                         ? a.contributing_factors.join(' • ')
                         : `${a.power_w.toFixed(2)}W @ ${a.voltage_v.toFixed(2)}V`}
@@ -264,7 +282,7 @@ export const AiPredictionsPage: React.FC = () => {
                 ))}
               </div>
             ) : (
-              <div className="h-52 flex items-center justify-center text-xs text-[#94A3B8]">
+              <div className="h-52 flex items-center justify-center text-xs text-[#8997A9]">
                 No statistical anomalies detected in recent stored samples.
               </div>
             )}

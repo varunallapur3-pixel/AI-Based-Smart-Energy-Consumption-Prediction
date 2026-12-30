@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  BellRing,
   Check,
   CheckCheck,
   Info,
@@ -10,6 +9,8 @@ import {
 } from 'lucide-react';
 import { useTelemetry } from '../contexts/TelemetryContext';
 import { useToast } from '../contexts/ToastContext';
+import { EmptyState } from '../components/common/StateViews';
+import { PageHeader, StatusPill } from '../components/common/UiPrimitives';
 
 type Severity = 'critical' | 'warning' | 'info';
 
@@ -131,58 +132,51 @@ export const AlertsNotificationsPage: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto w-full px-4 lg:px-8 py-6 space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <div className="text-xs font-mono uppercase tracking-wider text-[#4CD7F6]">
-            THRESHOLD MONITOR // {isDc ? '5V DC INA219 PROFILE' : 'AC PROFILE'}
-          </div>
-          <h1 className="font-headline-lg text-2xl font-semibold text-[#F1F5F9] mt-1">
-            Alerts & Notifications
-          </h1>
-          <p className="text-xs text-[#94A3B8] mt-0.5">
-            Active thresholds: Max Voltage {maxVoltage}V • Max Current {maxCurrent}A • Max Power {maxPower}W
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setAlerts((prev) => prev.map((a) => ({ ...a, acknowledged: true })));
-              showToast('All alerts acknowledged', 'done_all', 'info');
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#131B2E] border border-white/10 text-xs text-[#F1F5F9]"
-          >
-            <CheckCheck className="w-3.5 h-3.5 text-[#4EDEA3]" />
-            <span>Acknowledge All</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAlerts([]);
-              showToast('Alert history cleared', 'delete', 'info');
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#131B2E] border border-white/10 text-xs text-[#94A3B8] hover:text-[#F1F5F9]"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Clear</span>
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow={`THRESHOLD MONITOR // ${isDc ? '5V DC INA219 PROFILE' : 'AC PROFILE'}`}
+        title="Alerts & Notifications"
+        description={`Active thresholds: Max Voltage ${maxVoltage}V • Max Current ${maxCurrent}A • Max Power ${maxPower}W`}
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setAlerts((prev) => prev.map((a) => ({ ...a, acknowledged: true })));
+                showToast('All alerts acknowledged', 'done_all', 'info');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#111C29] border border-white/10 text-xs text-[#F3F7F0] hover:bg-[#192638]"
+            >
+              <CheckCheck className="w-3.5 h-3.5 text-[#39D6C0]" />
+              <span>Acknowledge All</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAlerts([]);
+                showToast('Alert history cleared', 'delete', 'info');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#111C29] border border-white/10 text-xs text-[#8997A9] hover:text-[#F3F7F0] hover:bg-[#192638]"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Clear</span>
+            </button>
+          </>
+        }
+      />
 
       {/* Counters */}
       <div className="grid grid-cols-3 gap-4">
-        <div className="p-4 rounded-2xl bg-[#131B2E] border border-white/5">
+        <div className="p-4 rounded-2xl voltix-glass">
           <div className="text-xs font-mono text-[#FF6B6B]">CRITICAL</div>
-          <div className="text-2xl font-bold font-mono text-[#F1F5F9] mt-1">{criticalCount}</div>
+          <div className="text-2xl font-bold font-mono text-[#F3F7F0] mt-1">{criticalCount}</div>
         </div>
-        <div className="p-4 rounded-2xl bg-[#131B2E] border border-white/5">
+        <div className="p-4 rounded-2xl voltix-glass">
           <div className="text-xs font-mono text-[#FFB95F]">WARNING</div>
-          <div className="text-2xl font-bold font-mono text-[#F1F5F9] mt-1">{warningCount}</div>
+          <div className="text-2xl font-bold font-mono text-[#F3F7F0] mt-1">{warningCount}</div>
         </div>
-        <div className="p-4 rounded-2xl bg-[#131B2E] border border-white/5">
-          <div className="text-xs font-mono text-[#4CD7F6]">INFO</div>
-          <div className="text-2xl font-bold font-mono text-[#F1F5F9] mt-1">{infoCount}</div>
+        <div className="p-4 rounded-2xl voltix-glass">
+          <div className="text-xs font-mono text-[#B7F34A]">INFO</div>
+          <div className="text-2xl font-bold font-mono text-[#F3F7F0] mt-1">{infoCount}</div>
         </div>
       </div>
 
@@ -195,8 +189,8 @@ export const AlertsNotificationsPage: React.FC = () => {
             onClick={() => setSeverityFilter(sev)}
             className={`px-3 py-1.5 rounded-lg text-xs font-mono uppercase border ${
               severityFilter === sev
-                ? 'bg-[#4CD7F6]/15 border-[#4CD7F6] text-[#4CD7F6]'
-                : 'bg-[#131B2E] border-white/5 text-[#94A3B8]'
+                ? 'bg-[#B7F34A]/15 border-[#B7F34A] text-[#B7F34A]'
+                : 'bg-[#111C29] border-white/5 text-[#8997A9]'
             }`}
           >
             {sev}
@@ -207,7 +201,7 @@ export const AlertsNotificationsPage: React.FC = () => {
           aria-label="Filter alerts by device"
           value={deviceFilter}
           onChange={(e) => setDeviceFilter(e.target.value)}
-          className="ml-auto px-3 py-1.5 rounded-lg bg-[#131B2E] border border-white/10 text-xs font-mono text-[#F1F5F9]"
+          className="ml-auto px-3 py-1.5 rounded-lg bg-[#111C29] border border-white/10 text-xs font-mono text-[#F3F7F0]"
         >
           <option value="ALL">All Devices</option>
           {devices.map((d) => (
@@ -220,19 +214,16 @@ export const AlertsNotificationsPage: React.FC = () => {
 
       {/* Alert List */}
       {filtered.length === 0 ? (
-        <div className="p-10 rounded-2xl bg-[#131B2E] border border-white/5 text-center space-y-2">
-          <BellRing className="w-8 h-8 text-[#4EDEA3] mx-auto opacity-75" />
-          <div className="text-sm font-semibold text-[#F1F5F9]">No Active Alerts</div>
-          <p className="text-xs text-[#94A3B8]">
-            All monitored thresholds and sensor connections are nominal.
-          </p>
-        </div>
+        <EmptyState
+          title="No Active Alerts"
+          description="All monitored thresholds, sensor detection, and telemetry links are nominal."
+        />
       ) : (
         <div className="space-y-3">
           {filtered.map((a) => (
             <div
               key={a.id}
-              className="p-4 rounded-2xl bg-[#131B2E] border border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              className="p-4 rounded-2xl voltix-glass flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
               <div className="flex items-start gap-3">
                 {a.severity === 'critical' ? (
@@ -240,17 +231,19 @@ export const AlertsNotificationsPage: React.FC = () => {
                 ) : a.severity === 'warning' ? (
                   <AlertTriangle className="w-5 h-5 text-[#FFB95F] shrink-0 mt-0.5" />
                 ) : (
-                  <Info className="w-5 h-5 text-[#4CD7F6] shrink-0 mt-0.5" />
+                  <Info className="w-5 h-5 text-[#B7F34A] shrink-0 mt-0.5" />
                 )}
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-[#F1F5F9]">{a.title}</span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#171F33] text-[#94A3B8]">
-                      {a.deviceId}
-                    </span>
+                    <span className="text-sm font-semibold text-[#F3F7F0]">{a.title}</span>
+                    <StatusPill label={a.deviceId} tone="muted" />
+                    <StatusPill
+                      label={a.severity.toUpperCase()}
+                      tone={a.severity === 'critical' ? 'critical' : a.severity === 'warning' ? 'warning' : 'cyan'}
+                    />
                   </div>
-                  <p className="text-xs text-[#94A3B8] mt-0.5">{a.message}</p>
-                  <div className="text-[10px] font-mono text-[#94A3B8] mt-1">
+                  <p className="text-xs text-[#8997A9] mt-0.5">{a.message}</p>
+                  <div className="text-[10px] font-mono text-[#8997A9] mt-1">
                     {new Date(a.timestamp).toLocaleString()}
                   </div>
                 </div>
@@ -264,13 +257,13 @@ export const AlertsNotificationsPage: React.FC = () => {
                       prev.map((item) => (item.id === a.id ? { ...item, acknowledged: true } : item))
                     )
                   }
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#171F33] hover:bg-[#222a3d] text-xs text-[#4CD7F6] border border-white/10 shrink-0"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#192638] hover:bg-[#222a3d] text-xs text-[#B7F34A] border border-white/10 shrink-0"
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>Acknowledge</span>
                 </button>
               ) : (
-                <span className="text-xs font-mono text-[#4EDEA3]">Acknowledged</span>
+                <span className="text-xs font-mono text-[#39D6C0]">Acknowledged</span>
               )}
             </div>
           ))}

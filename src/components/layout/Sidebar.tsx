@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -13,15 +13,16 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
-  Zap,
 } from 'lucide-react';
 import { useTelemetry } from '../../contexts/TelemetryContext';
+import { VoltixLogo } from '../common/VoltixLogo';
 
 interface SidebarProps {
   isOpen?: boolean;
   onClose?: () => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  onOpenRadialMenu?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -29,8 +30,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onClose,
   collapsed = false,
   onToggleCollapse,
+  onOpenRadialMenu,
 }) => {
   const { devices, hardwareState, streamMode } = useTelemetry();
+  const longPressTimer = useRef<number | null>(null);
+
+  const startLongPress = () => {
+    if (!onOpenRadialMenu) return;
+    longPressTimer.current = window.setTimeout(() => {
+      onOpenRadialMenu();
+    }, 450);
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimer.current !== null) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  };
 
   const mainNavItems = [
     { to: '/', label: 'Overview', icon: LayoutDashboard },
@@ -56,41 +73,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {isOpen && (
         <div
-          className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-40 bg-[#080E18]/80 backdrop-blur-sm lg:hidden"
           onClick={onClose}
         />
       )}
 
       <aside
-        className={`fixed left-0 top-0 h-full bg-[#131B2E] z-50 flex flex-col justify-between border-r border-white/5 transition-all duration-300 lg:translate-x-0 ${
+        aria-label="Primary Navigation"
+        className={`fixed left-0 top-0 h-full bg-[#111C29]/45 backdrop-blur-2xl z-50 flex flex-col justify-between border-r border-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),inset_-1px_0_0_rgba(255,255,255,0.06),12px_0_36px_-12px_rgba(0,0,0,0.7)] transition-all duration-300 lg:translate-x-0 no-print ${
           collapsed ? 'lg:w-20 w-64' : 'w-64'
         } ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         <div className="flex flex-col flex-1 min-h-0">
-          {/* Brand Header */}
-          <div className="h-16 px-4 flex items-center justify-between shrink-0 border-b border-white/5">
-            <div className={`flex items-center gap-2.5 ${collapsed ? 'lg:mx-auto' : ''}`}>
-              <div className="h-9 w-9 rounded-xl bg-[#4CD7F6]/15 border border-[#4CD7F6]/30 flex items-center justify-center text-[#4CD7F6] shrink-0">
-                <Zap className="w-5 h-5" />
-              </div>
-              {!collapsed && (
-                <div className="flex flex-col">
-                  <span className="font-headline-md text-base font-bold tracking-tight text-[#F1F5F9] leading-none">
-                    VOLTIX
-                  </span>
-                  <span className="text-[10px] font-mono text-[#94A3B8] tracking-wider uppercase mt-0.5">
-                    Smart Energy
-                  </span>
-                </div>
-              )}
-            </div>
+          {/* Brand Header (Long-press for Radial Quick Menu) */}
+          <div className="h-16 px-4 flex items-center justify-between shrink-0 border-b border-white/[0.06]">
+            <button
+              type="button"
+              onPointerDown={startLongPress}
+              onPointerUp={cancelLongPress}
+              onPointerLeave={cancelLongPress}
+              onDoubleClick={onOpenRadialMenu}
+              title="Long-press or double-click for Radial Quick Menu"
+              className={`flex items-center gap-2.5 text-left rounded-xl p-1 hover:bg-white/[0.04] transition-colors ${
+                collapsed ? 'lg:mx-auto' : ''
+              }`}
+            >
+              <VoltixLogo collapsed={collapsed} />
+            </button>
 
             {onClose && (
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Close navigation menu"
-                className="lg:hidden p-1.5 rounded-lg text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#171F33]"
+                className="lg:hidden p-1.5 rounded-lg text-[#8997A9] hover:text-[#F3F7F0] hover:bg-[#192638]"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -101,7 +117,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
             <div className="space-y-1">
               {!collapsed && (
-                <span className="px-3 text-[11px] font-mono uppercase tracking-wider text-[#94A3B8] block mb-2">
+                <span className="px-3 text-[11px] font-mono uppercase tracking-wider text-[#8997A9] block mb-2">
                   Monitoring
                 </span>
               )}
@@ -117,10 +133,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className={({ isActive }) =>
                       `group relative flex items-center ${
                         collapsed ? 'lg:justify-center px-3' : 'justify-between px-3'
-                      } py-2.5 rounded-xl text-sm transition-colors ${
+                      } py-2.5 rounded-xl text-sm transition-all duration-150 ${
                         isActive
-                          ? 'bg-[#4CD7F6]/15 text-[#4CD7F6] font-semibold border border-[#4CD7F6]/20'
-                          : 'text-[#94A3B8] hover:bg-[#171F33] hover:text-[#F1F5F9] border border-transparent'
+                          ? 'bg-[#B7F34A]/15 text-[#B7F34A] font-semibold border border-[#B7F34A]/30 shadow-[0_0_20px_-10px_rgba(183,243,74,0.4)]'
+                          : 'text-[#8997A9] hover:bg-[#111C29] hover:text-[#F3F7F0] border border-transparent'
                       }`
                     }
                   >
@@ -129,7 +145,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <span className={`truncate ${collapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
                     </div>
                     {!collapsed && item.count !== undefined && (
-                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#171F33] text-[#94A3B8] font-mono border border-white/5">
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#192638] text-[#8997A9] font-mono border border-white/5">
                         {item.count}
                       </span>
                     )}
@@ -138,9 +154,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               })}
             </div>
 
-            <div className="pt-3 border-t border-white/5 space-y-1">
+            <div className="pt-3 border-t border-white/[0.06] space-y-1">
               {!collapsed && (
-                <span className="px-3 text-[11px] font-mono uppercase tracking-wider text-[#94A3B8] block mb-2">
+                <span className="px-3 text-[11px] font-mono uppercase tracking-wider text-[#8997A9] block mb-2">
                   Intelligence & System
                 </span>
               )}
@@ -155,10 +171,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className={({ isActive }) =>
                       `flex items-center ${
                         collapsed ? 'lg:justify-center px-3' : 'gap-3 px-3'
-                      } py-2.5 rounded-xl text-sm transition-colors ${
+                      } py-2.5 rounded-xl text-sm transition-all duration-150 ${
                         isActive
-                          ? 'bg-[#4CD7F6]/15 text-[#4CD7F6] font-semibold border border-[#4CD7F6]/20'
-                          : 'text-[#94A3B8] hover:bg-[#171F33] hover:text-[#F1F5F9] border border-transparent'
+                          ? 'bg-[#B7F34A]/15 text-[#B7F34A] font-semibold border border-[#B7F34A]/30'
+                          : 'text-[#8997A9] hover:bg-[#111C29] hover:text-[#F3F7F0] border border-transparent'
                       }`
                     }
                   >
@@ -172,17 +188,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Footer: Mode Status & Collapse Toggle */}
-        <div className="p-3 border-t border-white/5 space-y-2">
+        <div className="p-3 border-t border-white/[0.06] space-y-2">
           {!collapsed && (
-            <div className="px-3 py-2 rounded-xl bg-[#171F33] border border-white/5 flex items-center justify-between text-xs">
-              <span className="text-[#94A3B8] font-mono">MODE</span>
+            <div className="px-3 py-2 rounded-xl bg-[#111C29] border border-white/[0.06] flex items-center justify-between text-xs">
+              <span className="text-[#8997A9] font-mono">MODE</span>
               <span
                 className={`font-mono font-semibold ${
                   hardwareState === 'CONNECTED'
-                    ? 'text-[#4EDEA3]'
+                    ? 'text-[#B7F34A]'
                     : streamMode === 'SIMULATION'
                     ? 'text-[#FFB95F]'
-                    : 'text-[#94A3B8]'
+                    : 'text-[#8997A9]'
                 }`}
               >
                 {hardwareState === 'CONNECTED'
@@ -199,7 +215,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={onToggleCollapse}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="hidden lg:flex w-full items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[#171F33] hover:bg-[#222a3d] text-[#94A3B8] hover:text-[#F1F5F9] text-xs font-medium transition-colors border border-white/5"
+              className="hidden lg:flex w-full items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[#111C29] hover:bg-[#192638] text-[#8997A9] hover:text-[#F3F7F0] text-xs font-medium transition-colors border border-white/[0.06]"
             >
               {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
               {!collapsed && <span>Collapse</span>}

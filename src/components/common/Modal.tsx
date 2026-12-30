@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { X } from 'lucide-react';
 
 interface ModalProps {
   isOpen: boolean;
@@ -13,7 +14,6 @@ export const Modal: React.FC<ModalProps> = ({
   isOpen,
   onClose,
   title,
-  icon,
   children,
   maxWidth = 'max-w-2xl',
 }) => {
@@ -31,26 +31,29 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-background/80 backdrop-blur-md flex items-center justify-center p-space-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-[70] bg-[#080E18]/80 backdrop-blur-md flex items-center justify-center p-4"
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
     >
       <div
-        className={`bg-surface-container-low ${maxWidth} w-full rounded-xl shadow-2xl overflow-hidden flex flex-col border border-white/10`}
+        className={`voltix-modal-enter bg-[#111C29] ${maxWidth} w-full rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-white/10`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="p-space-md bg-surface-container flex items-center justify-between border-b border-white/5">
-          <div className="flex items-center gap-2">
-            {icon && <span className="material-symbols-outlined text-primary text-xl">{icon}</span>}
-            <h3 className="font-headline-md text-headline-md text-on-surface font-semibold">{title}</h3>
-          </div>
+        <div className="px-5 py-4 bg-[#192638]/70 flex items-center justify-between border-b border-white/[0.06]">
+          <h3 className="font-headline-md text-base text-[#F3F7F0] font-semibold tracking-tight">
+            {title}
+          </h3>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"
+            aria-label="Close modal"
+            className="p-1.5 rounded-lg hover:bg-white/10 text-[#8997A9] hover:text-[#F3F7F0] transition-colors"
           >
-            <span className="material-symbols-outlined text-xl">close</span>
+            <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-space-md overflow-y-auto max-h-[80vh]">{children}</div>
+        <div className="p-5 overflow-y-auto max-h-[82vh]">{children}</div>
       </div>
     </div>
   );

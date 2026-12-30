@@ -1,20 +1,17 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { AlertTriangle, ChevronDown, ChevronUp, Inbox, Loader2, RefreshCw, WifiOff, X } from 'lucide-react';
 
 export const LoadingSpinner: React.FC<{ message?: string }> = ({
-  message = 'Synchronizing real-time telemetry feed from RS485/Modbus bridge...',
+  message = 'Loading your energy data...',
 }) => {
   return (
-    <div className="flex flex-col items-center justify-center p-12 text-center space-y-4 rounded-xl bg-surface-container-low/50 border border-white/5">
-      <div className="relative flex items-center justify-center">
-        <span className="material-symbols-outlined text-4xl text-primary animate-spin">cyclone</span>
-      </div>
+    <div className="flex flex-col items-center justify-center p-10 text-center space-y-3 rounded-2xl bg-[#111C29] border border-white/[0.07]">
+      <Loader2 className="w-8 h-8 text-[#B7F34A] animate-spin" />
       <div className="space-y-1">
-        <div className="font-headline-md text-headline-md text-on-surface font-semibold">
-          Ingesting Sensor Telemetry
+        <div className="font-headline-md text-sm text-[#F3F7F0] font-semibold">
+          Loading Data
         </div>
-        <p className="font-mono text-label-sm text-label-sm text-on-surface-variant max-w-md">
-          {message}
-        </p>
+        <p className="font-mono text-xs text-[#8997A9] max-w-md">{message}</p>
       </div>
     </div>
   );
@@ -26,24 +23,25 @@ export const EmptyState: React.FC<{
   actionLabel?: string;
   onAction?: () => void;
 }> = ({
-  title = 'No Data Available',
-  description = 'No sensor telemetry records matched the current filter criteria.',
+  title = 'No Data Yet',
+  description = 'No readings match your current selection.',
   actionLabel,
   onAction,
 }) => {
   return (
-    <div className="flex flex-col items-center justify-center p-12 text-center space-y-4 rounded-xl bg-surface-container-low/50 border border-dashed border-outline-variant/60">
-      <div className="w-12 h-12 rounded-xl bg-surface-container flex items-center justify-center text-outline">
-        <span className="material-symbols-outlined text-3xl">inbox</span>
+    <div className="flex flex-col items-center justify-center p-10 text-center space-y-3 rounded-2xl bg-[#111C29] border border-dashed border-white/10">
+      <div className="w-11 h-11 rounded-xl bg-[#192638] flex items-center justify-center text-[#8997A9]">
+        <Inbox className="w-5 h-5" />
       </div>
       <div className="space-y-1">
-        <div className="font-headline-md text-headline-md text-on-surface font-semibold">{title}</div>
-        <p className="font-body-sm text-body-sm text-on-surface-variant max-w-md">{description}</p>
+        <div className="font-headline-md text-sm text-[#F3F7F0] font-semibold">{title}</div>
+        <p className="text-xs text-[#8997A9] max-w-md">{description}</p>
       </div>
       {actionLabel && onAction && (
         <button
+          type="button"
           onClick={onAction}
-          className="px-4 py-2 rounded-lg bg-primary text-on-primary font-label-sm text-label-sm font-semibold hover:bg-primary-fixed transition-colors"
+          className="px-4 py-2 rounded-xl bg-[#B7F34A] text-[#080E18] text-xs font-semibold hover:opacity-90 transition-opacity"
         >
           {actionLabel}
         </button>
@@ -52,31 +50,98 @@ export const EmptyState: React.FC<{
   );
 };
 
+export const FriendlyErrorBanner: React.FC<{
+  rawError: string;
+  lastSyncTime?: string | null;
+  onRetry?: () => void;
+  isRetrying?: boolean;
+}> = ({ rawError, lastSyncTime, onRetry, isRetrying = false }) => {
+  const [showDetails, setShowDetails] = useState(false);
+
+  const isServerUnreachable =
+    rawError.includes('500') ||
+    rawError.includes('502') ||
+    rawError.includes('503') ||
+    rawError.toLowerCase().includes('network') ||
+    rawError.toLowerCase().includes('unreachable') ||
+    rawError.toLowerCase().includes('failed to fetch');
+
+  const friendlyTitle = isServerUnreachable
+    ? "We couldn't connect to the server. Your device data may not be updating."
+    : 'Something went wrong while loading your data.';
+
+  return (
+    <div className="p-4 rounded-2xl bg-[#FF6B6B]/10 border border-[#FF6B6B]/30 space-y-2.5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[#FF6B6B]/15 flex items-center justify-center text-[#FF6B6B] shrink-0">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-sm font-semibold text-[#F3F7F0]">{friendlyTitle}</div>
+            <div className="text-xs text-[#8997A9] mt-0.5">
+              {lastSyncTime
+                ? `Last successful sync: ${new Date(lastSyncTime).toLocaleTimeString()}`
+                : 'Make sure the VOLTIX backend server is running on port 8000.'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowDetails((p) => !p)}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#192638] text-xs text-[#8997A9] hover:text-[#F3F7F0] border border-white/10"
+          >
+            <span>Details</span>
+            {showDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              disabled={isRetrying}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#FF6B6B] text-[#080E18] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRetrying ? 'animate-spin' : ''}`} />
+              <span>Retry Connection</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {showDetails && (
+        <div className="p-2.5 rounded-lg bg-[#080E18] border border-white/5 text-[11px] font-mono text-[#8997A9] break-all">
+          Technical error: {rawError}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const OfflineBanner: React.FC<{ onReconnect?: () => void }> = ({ onReconnect }) => {
   return (
-    <div className="p-space-md rounded-xl bg-error-container/20 border border-error/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-md animate-pulse">
+    <div className="p-4 rounded-xl bg-[#FF6B6B]/10 border border-[#FF6B6B]/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
       <div className="flex items-center gap-3">
-        <div className="w-9 h-9 rounded-lg bg-error/20 flex items-center justify-center text-error shrink-0">
-          <span className="material-symbols-outlined text-2xl">wifi_off</span>
+        <div className="w-9 h-9 rounded-lg bg-[#FF6B6B]/15 flex items-center justify-center text-[#FF6B6B] shrink-0">
+          <WifiOff className="w-5 h-5" />
         </div>
         <div>
-          <div className="flex items-center gap-2">
-            <span className="font-label-sm text-label-sm font-mono font-semibold text-error uppercase">
-              HARDWARE TELEMETRY LINK OFFLINE
-            </span>
-            <span className="h-2 w-2 rounded-full bg-error"></span>
+          <div className="text-xs font-mono font-semibold text-[#FF6B6B] uppercase">
+            Device Link Offline
           </div>
-          <p className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
-            WebSocket connection to <code className="font-mono text-primary">ws://internal.voltix:8080/pzem</code> timed out. Displaying cached telemetry state.
+          <p className="text-xs text-[#8997A9] mt-0.5">
+            Unable to reach your ESP32 device. Check power, Wi-Fi, or USB cable.
           </p>
         </div>
       </div>
       {onReconnect && (
         <button
+          type="button"
           onClick={onReconnect}
-          className="px-3.5 py-1.5 rounded-lg bg-error text-on-error font-label-sm text-label-sm font-mono font-semibold hover:opacity-90 transition-opacity shrink-0"
+          className="px-3.5 py-1.5 rounded-lg bg-[#FF6B6B] text-[#080E18] text-xs font-semibold hover:opacity-90 shrink-0"
         >
-          RETRY LINK
+          Dismiss
         </button>
       )}
     </div>
@@ -88,22 +153,22 @@ export const ErrorAlert: React.FC<{ message: string; onDismiss?: () => void }> =
   onDismiss,
 }) => {
   return (
-    <div className="p-space-md rounded-xl bg-error-container/20 border border-error/40 flex items-start justify-between gap-3">
+    <div className="p-4 rounded-xl bg-[#FF6B6B]/10 border border-[#FF6B6B]/30 flex items-start justify-between gap-3">
       <div className="flex items-start gap-3">
-        <span className="material-symbols-outlined text-error text-xl shrink-0 mt-0.5">report_problem</span>
+        <AlertTriangle className="w-5 h-5 text-[#FF6B6B] shrink-0 mt-0.5" />
         <div>
-          <span className="font-label-sm text-label-sm font-mono text-error font-semibold uppercase">
-            System Fault Detected
-          </span>
-          <p className="font-body-sm text-body-sm text-on-surface mt-0.5">{message}</p>
+          <span className="text-xs font-semibold text-[#F3F7F0]">Notice</span>
+          <p className="text-xs text-[#8997A9] mt-0.5">{message}</p>
         </div>
       </div>
       {onDismiss && (
         <button
+          type="button"
           onClick={onDismiss}
-          className="text-on-surface-variant hover:text-on-surface p-1"
+          aria-label="Dismiss notice"
+          className="text-[#8997A9] hover:text-[#F3F7F0] p-1"
         >
-          <span className="material-symbols-outlined text-base">close</span>
+          <X className="w-4 h-4" />
         </button>
       )}
     </div>
