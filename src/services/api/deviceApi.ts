@@ -16,8 +16,11 @@ import {
   DeviceUpdate,
   DeviceStatsResponse,
   DeviceDeleteResponse,
+  DeviceHeartbeatResponse,
+  DeviceTokenResponse,
   BackendDeviceType,
   BackendDeviceStatus,
+  BackendSensorStatus,
 } from './types';
 
 export interface DeviceListParams {
@@ -82,5 +85,25 @@ export const deviceApi = {
    */
   async deleteDevice(deviceId: string, signal?: AbortSignal): Promise<DeviceDeleteResponse> {
     return apiClient.delete<DeviceDeleteResponse>(`/devices/${encodeURIComponent(deviceId)}`, { signal });
+  },
+
+  async sendHeartbeat(
+    deviceId: string,
+    payload?: { sensor_status?: BackendSensorStatus; firmware_version?: string; rssi_dbm?: number },
+    signal?: AbortSignal
+  ): Promise<DeviceHeartbeatResponse> {
+    return apiClient.post<DeviceHeartbeatResponse>(
+      `/devices/${encodeURIComponent(deviceId)}/heartbeat`,
+      payload || {},
+      { signal }
+    );
+  },
+
+  async generateToken(deviceId: string, signal?: AbortSignal): Promise<DeviceTokenResponse> {
+    return apiClient.post<DeviceTokenResponse>(
+      `/devices/${encodeURIComponent(deviceId)}/token`,
+      undefined,
+      { signal }
+    );
   },
 };

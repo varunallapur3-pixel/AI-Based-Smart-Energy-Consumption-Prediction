@@ -88,15 +88,21 @@ String buildErrorJson(const char* code, const char* message) {
   doc["type"] = "error";
   doc["device_id"] = DEVICE_ID;
   doc["sensor_model"] = "INA219";
+  doc["sensor_status"] = "SENSOR_ERROR";
+  doc["sensor_detected"] = false;
   doc["code"] = code;
   doc["message"] = message;
+  doc["wifi_rssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
+  doc["uptime_ms"] = millis();
   doc["timestamp"] = millis();
   String out;
   serializeJson(doc, out);
   return out;
 }
 
-String buildTelemetryJson(float voltageV, float currentA, float powerW) {
+String buildTelemetryJson(float busVoltageV, float shuntVoltageMv, float currentMa, float powerMw) {
+  float currentA = currentMa / 1000.0f;
+  float powerW = powerMw / 1000.0f;
   JsonDocument doc;
   doc["type"] = "telemetry";
   doc["device_id"] = DEVICE_ID;
@@ -104,12 +110,17 @@ String buildTelemetryJson(float voltageV, float currentA, float powerW) {
   doc["measurement_type"] = "DC";
   doc["firmware_version"] = FIRMWARE_VERSION;
   doc["sequence_id"] = ++sequenceId;
-  doc["voltage_v"] = serialized(String(voltageV, 3));
+  doc["voltage_v"] = serialized(String(busVoltageV, 3));
+  doc["bus_voltage_v"] = serialized(String(busVoltageV, 3));
+  doc["shunt_voltage_mv"] = serialized(String(shuntVoltageMv, 3));
+  doc["current_ma"] = serialized(String(currentMa, 2));
   doc["current_a"] = serialized(String(currentA, 4));
+  doc["power_mw"] = serialized(String(powerMw, 2));
   doc["power_w"] = serialized(String(powerW, 4));
   doc["energy_kwh"] = serialized(String(accumulatedEnergyKwh, 7));
   doc["wifi_rssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
   doc["sensor_detected"] = sensorDetected;
+  doc["sensor_status"] = sensorDetected ? "OK" : "SENSOR_ERROR";
   doc["relay_state"] = relayState;
   doc["uptime_ms"] = millis();
   String out;
@@ -281,16 +292,20 @@ void loop() {
       return;
     }
 
-    // Read INA219 bus voltage (V) and current (mA -> A)
+    // Read INA219 bus voltage (V), shunt voltage (mV), current (mA), and power (mW)
     float busVoltageV = ina219.getBusVoltage_V();
+    float shuntVoltageMv = ina219.getShuntVoltage_mV();
     float currentMa = ina219.getCurrent_mA();
+    float powerMw = ina219.getPower_mW();
 
     // Guard against NaN / negative noise floor
     if (isnan(busVoltageV) || busVoltageV < 0.0f) busVoltageV = 0.0f;
+    if (isnan(shuntVoltageMv)) shuntVoltageMv = 0.0f;
     if (isnan(currentMa) || currentMa < 0.0f) currentMa = 0.0f;
+    if (isnan(powerMw) || powerMw < 0.0f) powerMw = busVoltageV * currentMa;
 
     float currentA = currentMa / 1000.0f;
-    float powerW = busVoltageV * currentA;
+    float powerW = powerMw / 1000.0f;
 
     // Accumulate energy (kWh) using actual elapsed time
     double dtHours = (double)(now - lastEnergyCalcMs) / 3600000.0;
@@ -299,7 +314,7 @@ void loop() {
       accumulatedEnergyKwh += ((double)powerW * dtHours) / 1000.0;
     }
 
-    String frame = buildTelemetryJson(busVoltageV, currentA, powerW);
+    String frame = buildTelemetryJson(busVoltageV, shuntVoltageMv, currentMa, powerMw);
     Serial.println(frame);
     webSocket.broadcastTXT(frame);
   }

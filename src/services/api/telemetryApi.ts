@@ -77,6 +77,13 @@ export const telemetryApi = {
     );
   },
 
+  async getLatest(deviceId?: string, signal?: AbortSignal): Promise<TelemetryResponse> {
+    return apiClient.get<TelemetryResponse>('/telemetry/latest', {
+      params: deviceId ? { device_id: deviceId } : undefined,
+      signal,
+    });
+  },
+
   async getDeviceEnergy(
     deviceId: string,
     params?: { start_time?: string; end_time?: string; max_gap_seconds?: number },

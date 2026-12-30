@@ -3,14 +3,18 @@ VOLTIX AI Engine — High-Level AI Service.
 Coordinates ML training, forecast inference, anomaly evaluation, and artifact management.
 """
 
+import json
 from datetime import datetime, timezone
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 import numpy as np
 
+from app.core.logging import logger
 from app.models.device import Device
 from app.models.telemetry import Telemetry
+from app.models.ai_records import AnomalyRecord, PredictionResult
+from app.services.device_service import DeviceService
 from app.ml.feature_engineering import (
     build_forecasting_dataset,
     build_anomaly_features,
@@ -185,6 +189,21 @@ class AIService:
             median_interval_sec=median_dt,
         )
 
+        # Persist prediction history
+        if forecast_steps:
+            pred_record = PredictionResult(
+                device_id=device_id,
+                model_name=FC_MODEL_NAME,
+                model_version=FC_VERSION,
+                horizon_steps=horizon_steps,
+                predicted_power_w=forecast_steps[0].predicted_power_w,
+                forecast_json=json.dumps([s.model_dump(mode="json") for s in forecast_steps]),
+                is_experimental=True,
+                created_at=datetime.now(timezone.utc),
+            )
+            db.add(pred_record)
+            db.commit()
+
         return ForecastResponse(
             device_id=device_id,
             model_name=FC_MODEL_NAME,
@@ -268,6 +287,40 @@ class AIService:
             threshold=threshold,
         )
 
+        # Persist newly detected ML anomaly records (deduplicated by telemetry_id + source)
+        if all_anomalies:
+            existing_ids = {
+                row[0]
+                for row in db.query(AnomalyRecord.telemetry_id)
+                .filter(
+                    AnomalyRecord.device_id == device_id,
+                    AnomalyRecord.detection_source == "ML_ISOLATION_FOREST",
+                )
+                .all()
+                if row[0] is not None
+            }
+            new_records = 0
+            for item in all_anomalies[:50]:
+                if item.id not in existing_ids:
+                    db.add(
+                        AnomalyRecord(
+                            device_id=device_id,
+                            telemetry_id=item.id,
+                            timestamp=item.timestamp,
+                            anomaly_score=item.anomaly_score,
+                            is_anomaly=item.is_anomaly,
+                            detection_source="ML_ISOLATION_FOREST",
+                            contributing_factors=json.dumps(item.contributing_factors),
+                            voltage_v=item.voltage_v,
+                            current_a=item.current_a,
+                            power_w=item.power_w,
+                        )
+                    )
+                    new_records += 1
+            if new_records > 0:
+                db.commit()
+                logger.info(f"Persisted {new_records} ML anomaly record(s) for '{device_id}'")
+
         paginated = all_anomalies[skip : skip + limit]
 
         return AnomalyResponse(
@@ -320,3 +373,69 @@ class AIService:
             } if metadata else None,
             is_experimental=True,
         )
+
+    @staticmethod
+    def get_prediction_history(db: Session, device_id: str, limit: int = 20) -> List[Dict[str, Any]]:
+        DeviceService.get_device_by_device_id(db, device_id)
+        rows = (
+            db.query(PredictionResult)
+            .filter(PredictionResult.device_id == device_id)
+            .order_by(PredictionResult.created_at.desc(), PredictionResult.id.desc())
+            .limit(limit)
+            .all()
+        )
+        return [
+            {
+                "id": r.id,
+                "device_id": r.device_id,
+                "model_name": r.model_name,
+                "model_version": r.model_version,
+                "horizon_steps": r.horizon_steps,
+                "predicted_power_w": r.predicted_power_w,
+                "is_experimental": r.is_experimental,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ]
+
+    @staticmethod
+    def evaluate_rule_based_alerts(db: Session, device_id: str, limit: int = 50) -> Dict[str, Any]:
+        """
+        Evaluate deterministic threshold-based electrical alerts (distinct from ML IsolationForest).
+        Uses device's configured thresholds from DeviceConfigSchema.
+        """
+        cfg = DeviceService.get_device_config(db, device_id)
+        readings = (
+            db.query(Telemetry)
+            .filter(Telemetry.device_id == device_id)
+            .order_by(Telemetry.timestamp.desc())
+            .limit(limit)
+            .all()
+        )
+        alerts = []
+        for r in readings:
+            reasons = []
+            if r.voltage_v > cfg.over_voltage_threshold_v:
+                reasons.append(f"Over-voltage: {r.voltage_v:.2f}V > {cfg.over_voltage_threshold_v}V")
+            if r.current_a > cfg.over_current_threshold_a:
+                reasons.append(f"Over-current: {r.current_a:.3f}A > {cfg.over_current_threshold_a}A")
+            if r.power_w > cfg.over_power_threshold_w:
+                reasons.append(f"High-consumption spike: {r.power_w:.2f}W > {cfg.over_power_threshold_w}W")
+            if reasons:
+                alerts.append({
+                    "telemetry_id": r.id,
+                    "timestamp": r.timestamp.isoformat(),
+                    "detection_source": "RULE_BASED_THRESHOLD",
+                    "voltage_v": r.voltage_v,
+                    "current_a": r.current_a,
+                    "power_w": r.power_w,
+                    "reasons": reasons,
+                })
+        return {
+            "device_id": device_id,
+            "detection_source": "RULE_BASED_THRESHOLD",
+            "evaluated_readings": len(readings),
+            "alert_count": len(alerts),
+            "thresholds": cfg.model_dump(),
+            "alerts": alerts,
+        }

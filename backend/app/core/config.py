@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     # Optional Gateway / Hardware Ingestion Token (set via VOLTIX_GATEWAY_TOKEN env var)
     GATEWAY_TOKEN: Optional[str] = None
 
+    # Device Lifecycle & Simulation Controls
+    DEVICE_OFFLINE_TIMEOUT_SECONDS: int = 30
+    ENABLE_SIMULATION: Optional[bool] = None
+    LOG_LEVEL: str = "INFO"
+
     # CORS Origins (comma-separated string or list of origins)
     CORS_ORIGINS: Union[List[str], str] = [
         "http://localhost:3000",
@@ -50,6 +55,16 @@ class Settings(BaseSettings):
         if isinstance(self.CORS_ORIGINS, str):
             return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
         return list(self.CORS_ORIGINS)
+
+    @property
+    def is_simulation_enabled(self) -> bool:
+        """
+        Simulation is enabled in development/testing by default,
+        and disabled by default when ENVIRONMENT is 'production'.
+        """
+        if self.ENABLE_SIMULATION is not None:
+            return bool(self.ENABLE_SIMULATION)
+        return self.ENVIRONMENT.strip().lower() != "production"
 
 
 settings = Settings()

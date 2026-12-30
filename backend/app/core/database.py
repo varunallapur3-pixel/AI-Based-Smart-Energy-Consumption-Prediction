@@ -84,9 +84,76 @@ def init_db(target_engine: Optional[Engine] = None) -> None:
 
     # Lightweight additive column migration for existing SQLite databases
     inspector = inspect(db_engine)
+    if inspector.has_table("devices"):
+        existing_dev_cols = {col["name"] for col in inspector.get_columns("devices")}
+        additive_dev_cols = {
+            "sensor_status": "VARCHAR(24) NOT NULL DEFAULT 'UNKNOWN'",
+            "device_token_hash": "VARCHAR(128)",
+            "config_json": "TEXT",
+        }
+        with db_engine.connect() as conn:
+            for col_name, col_type in additive_dev_cols.items():
+                if col_name not in existing_dev_cols:
+                    conn.execute(text(f"ALTER TABLE devices ADD COLUMN {col_name} {col_type}"))
+            conn.commit()
+
+        # Upgrade legacy CHECK constraint on devices.status in SQLite without losing data
+        if db_engine.dialect.name == "sqlite":
+            with db_engine.connect() as conn:
+                row = conn.execute(
+                    text("SELECT sql FROM sqlite_master WHERE type='table' AND name='devices'")
+                ).fetchone()
+                if row and row[0] and "REGISTERED" not in row[0]:
+                    conn.execute(text("PRAGMA foreign_keys=OFF"))
+                    conn.execute(
+                        text(
+                            """
+                            CREATE TABLE devices_migrated (
+                                id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                                device_id VARCHAR(64) NOT NULL,
+                                name VARCHAR(128) NOT NULL,
+                                device_type VARCHAR(16) NOT NULL CONSTRAINT check_device_type CHECK (device_type IN ('SIMULATED', 'PHYSICAL')),
+                                location VARCHAR(128) NOT NULL,
+                                status VARCHAR(16) NOT NULL CONSTRAINT check_device_status CHECK (status IN ('UNREGISTERED', 'REGISTERED', 'ONLINE', 'OFFLINE', 'UNKNOWN')),
+                                sensor_status VARCHAR(24) NOT NULL DEFAULT 'UNKNOWN',
+                                firmware_version VARCHAR(64),
+                                device_token_hash VARCHAR(128),
+                                config_json TEXT,
+                                created_at DATETIME NOT NULL,
+                                updated_at DATETIME NOT NULL,
+                                last_seen DATETIME
+                            )
+                            """
+                        )
+                    )
+                    conn.execute(
+                        text(
+                            """
+                            INSERT INTO devices_migrated (
+                                id, device_id, name, device_type, location, status,
+                                sensor_status, firmware_version, device_token_hash, config_json,
+                                created_at, updated_at, last_seen
+                            )
+                            SELECT
+                                id, device_id, name, device_type, location, status,
+                                COALESCE(sensor_status, 'UNKNOWN'), firmware_version, device_token_hash, config_json,
+                                created_at, updated_at, last_seen
+                            FROM devices
+                            """
+                        )
+                    )
+                    conn.execute(text("DROP TABLE devices"))
+                    conn.execute(text("ALTER TABLE devices_migrated RENAME TO devices"))
+                    conn.execute(text("CREATE UNIQUE INDEX ix_devices_device_id ON devices (device_id)"))
+                    conn.execute(text("CREATE INDEX ix_devices_id ON devices (id)"))
+                    conn.execute(text("PRAGMA foreign_keys=ON"))
+                    conn.commit()
+
     if inspector.has_table("telemetry"):
         existing_cols = {col["name"] for col in inspector.get_columns("telemetry")}
         additive_cols = {
+            "shunt_voltage_mv": "FLOAT",
+            "sensor_status": "VARCHAR(24) DEFAULT 'OK'",
             "sensor_model": "VARCHAR(64)",
             "measurement_type": "VARCHAR(8)",
             "sequence_id": "INTEGER",

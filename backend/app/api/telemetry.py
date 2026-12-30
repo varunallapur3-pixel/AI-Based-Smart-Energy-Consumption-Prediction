@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Path, stat
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.logging import logger
+from app.models.device import Device
 from app.schemas.telemetry import (
     SourceType,
     TelemetryCreate,
@@ -11,6 +13,7 @@ from app.schemas.telemetry import (
     TelemetrySummaryResponse,
     SimulationResponse,
 )
+from app.services.device_service import DeviceService
 from app.services.telemetry_service import TelemetryService
 from app.services.simulator_service import SimulatorService
 
@@ -36,18 +39,38 @@ router = APIRouter()
 def ingest_telemetry(
     telemetry_in: TelemetryCreate,
     x_gateway_token: Optional[str] = Header(default=None, alias="X-Gateway-Token"),
+    x_device_token: Optional[str] = Header(default=None, alias="X-Device-Token"),
+    authorization: Optional[str] = Header(default=None, alias="Authorization"),
     db: Session = Depends(get_db),
 ) -> TelemetryResponse:
     """
     Ingest a new telemetry reading into the platform.
-    If VOLTIX_GATEWAY_TOKEN is configured in backend settings, PHYSICAL telemetry requires a matching X-Gateway-Token header.
+    Enforces per-device X-Device-Token (or Bearer token) when issued for the device,
+    and/or X-Gateway-Token when VOLTIX_GATEWAY_TOKEN is configured for PHYSICAL telemetry.
     """
-    if settings.GATEWAY_TOKEN and telemetry_in.source_type == SourceType.PHYSICAL:
+    device = db.query(Device).filter(Device.device_id == telemetry_in.device_id).first()
+    bearer_token = None
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer_token = authorization[7:].strip()
+    effective_device_token = x_device_token or bearer_token
+
+    if device and device.device_token_hash:
+        valid_device = DeviceService.verify_device_token(device, effective_device_token)
+        valid_gateway = bool(settings.GATEWAY_TOKEN and x_gateway_token == settings.GATEWAY_TOKEN)
+        if not (valid_device or valid_gateway):
+            logger.warning(f"Unauthorized telemetry attempt for device '{telemetry_in.device_id}'")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or missing X-Device-Token for authenticated device.",
+            )
+    elif settings.GATEWAY_TOKEN and telemetry_in.source_type == SourceType.PHYSICAL:
         if x_gateway_token != settings.GATEWAY_TOKEN:
+            logger.warning(f"Unauthorized physical telemetry attempt (gateway token mismatch) for '{telemetry_in.device_id}'")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing X-Gateway-Token for physical telemetry ingestion.",
             )
+
     reading = TelemetryService.ingest_telemetry(db=db, telemetry_in=telemetry_in)
     return TelemetryResponse.model_validate(reading)
 
@@ -130,7 +153,13 @@ def simulate_telemetry(
 ) -> SimulationResponse:
     """
     Trigger virtual telemetry generation for testing.
+    Disabled by default when ENVIRONMENT=production.
     """
+    if not settings.is_simulation_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Telemetry simulation is disabled in production environment.",
+        )
     if count == 1:
         rec = SimulatorService.generate_reading_for_device(db=db, device_id=device_id)
         records = [rec]
@@ -171,6 +200,21 @@ def get_telemetry_summary(
         start_time=start_time,
         end_time=end_time,
     )
+
+
+@router.get(
+    "/latest",
+    response_model=TelemetryResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get Latest Telemetry Reading",
+    description="Retrieve the most recent telemetry reading (optionally filtered by device_id).",
+)
+def get_latest_telemetry(
+    device_id: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+) -> TelemetryResponse:
+    reading = TelemetryService.get_latest_telemetry(db=db, device_id=device_id)
+    return TelemetryResponse.model_validate(reading)
 
 
 @router.get(

@@ -153,3 +153,15 @@ npm run build
 # Preview production build
 npm run preview
 ```
+
+---
+
+## 6. Hardware Readiness & Documentation Index
+
+- [SOFTWARE_ARCHITECTURE.md](./SOFTWARE_ARCHITECTURE.md) — End-to-end telemetry pipeline and component layers
+- [API_DOCUMENTATION.md](./API_DOCUMENTATION.md) — Backend REST API endpoints, auth, and telemetry schemas
+- [DATABASE_SCHEMA.md](./DATABASE_SCHEMA.md) — SQLite/PostgreSQL tables, constraints, and indexes
+- [ESP32_INTEGRATION_GUIDE.md](./ESP32_INTEGRATION_GUIDE.md) — Firmware config, JSON payload, and gateway bridge
+- [HARDWARE_CONNECTION_GUIDE.md](./HARDWARE_CONNECTION_GUIDE.md) — ESP32 + INA219 I2C wiring and verification checklist
+- [ENVIRONMENT_SETUP.md](./ENVIRONMENT_SETUP.md) — Backend, frontend, and dev simulator startup commands
+- [TEST_REPORT.md](./TEST_REPORT.md) — Automated test suite and build verification results

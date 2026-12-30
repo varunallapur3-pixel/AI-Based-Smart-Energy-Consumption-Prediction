@@ -12,7 +12,8 @@
 // ==============================================================================
 
 export type BackendDeviceType = 'SIMULATED' | 'PHYSICAL';
-export type BackendDeviceStatus = 'ONLINE' | 'OFFLINE' | 'UNKNOWN';
+export type BackendDeviceStatus = 'UNREGISTERED' | 'REGISTERED' | 'ONLINE' | 'OFFLINE' | 'UNKNOWN';
+export type BackendSensorStatus = 'UNKNOWN' | 'OK' | 'SENSOR_ERROR' | 'DISCONNECTED';
 
 export interface DeviceCreate {
   device_id: string;
@@ -20,6 +21,7 @@ export interface DeviceCreate {
   device_type?: BackendDeviceType;
   location: string;
   status?: BackendDeviceStatus;
+  sensor_status?: BackendSensorStatus;
   firmware_version?: string | null;
   last_seen?: string | null;
 }
@@ -29,6 +31,7 @@ export interface DeviceUpdate {
   device_type?: BackendDeviceType | null;
   location?: string | null;
   status?: BackendDeviceStatus | null;
+  sensor_status?: BackendSensorStatus | null;
   firmware_version?: string | null;
   last_seen?: string | null;
 }
@@ -40,10 +43,25 @@ export interface DeviceResponse {
   device_type: BackendDeviceType;
   location: string;
   status: BackendDeviceStatus;
+  sensor_status: BackendSensorStatus;
   firmware_version: string | null;
   last_seen: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface DeviceHeartbeatResponse {
+  device_id: string;
+  status: BackendDeviceStatus;
+  sensor_status: BackendSensorStatus;
+  last_seen: string;
+  server_time: string;
+}
+
+export interface DeviceTokenResponse {
+  device_id: string;
+  device_token: string;
+  message: string;
 }
 
 export interface DeviceStatsResponse {
@@ -66,12 +84,14 @@ export type BackendSourceType = 'SIMULATED' | 'PHYSICAL';
 export interface TelemetryCreate {
   device_id: string;
   voltage_v: number;
+  shunt_voltage_mv?: number | null;
   current_a: number;
   power_w: number;
   power_factor?: number | null;
   frequency_hz?: number | null;
   energy_kwh?: number | null;
   sensor_model?: string | null;
+  sensor_status?: BackendSensorStatus | null;
   measurement_type?: 'DC' | 'AC' | null;
   sequence_id?: number | null;
   rssi_dbm?: number | null;
@@ -83,12 +103,14 @@ export interface TelemetryResponse {
   id: number;
   device_id: string;
   voltage_v: number;
+  shunt_voltage_mv?: number | null;
   current_a: number;
   power_w: number;
   power_factor: number | null;
   frequency_hz: number | null;
   energy_kwh: number | null;
   sensor_model?: string | null;
+  sensor_status?: BackendSensorStatus | null;
   measurement_type?: 'DC' | 'AC' | null;
   sequence_id?: number | null;
   rssi_dbm?: number | null;

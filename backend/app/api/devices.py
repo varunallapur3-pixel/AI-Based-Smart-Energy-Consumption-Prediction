@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Query, Path, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Path, status
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.core.database import get_db
 from app.models.device import DeviceType, DeviceStatus
 from app.schemas.device import (
@@ -10,6 +11,11 @@ from app.schemas.device import (
     DeviceResponse,
     DeviceStatsResponse,
     DeviceDeleteResponse,
+    DeviceTokenResponse,
+    DeviceHeartbeatRequest,
+    DeviceHeartbeatResponse,
+    DeviceConfigSchema,
+    DeviceConnectionHistoryItem,
 )
 from app.schemas.telemetry import TelemetryResponse, EnergyCalculationResponse
 from app.services.device_service import DeviceService
@@ -250,3 +256,115 @@ def get_device_energy(
         end_time=end_time,
         max_gap_seconds=max_gap_seconds,
     )
+
+
+@router.get(
+    "/{device_id}/latest",
+    response_model=TelemetryResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get Latest Device Telemetry",
+    description="Retrieve the most recent persisted telemetry reading for a specific device.",
+)
+def get_device_latest_telemetry(
+    device_id: str = Path(..., description="Unique string identifier of the device"),
+    db: Session = Depends(get_db),
+) -> TelemetryResponse:
+    reading = TelemetryService.get_latest_telemetry(db=db, device_id=device_id)
+    return TelemetryResponse.model_validate(reading)
+
+
+@router.post(
+    "/{device_id}/token",
+    response_model=DeviceTokenResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Generate Per-Device Auth Token",
+    description="Generate or rotate a per-device authentication token. Plaintext is returned once and stored as SHA-256 hash.",
+)
+def generate_device_token(
+    device_id: str = Path(..., description="Unique string identifier of the device"),
+    db: Session = Depends(get_db),
+) -> DeviceTokenResponse:
+    return DeviceService.generate_device_token(db=db, device_id=device_id)
+
+
+@router.post(
+    "/{device_id}/heartbeat",
+    response_model=DeviceHeartbeatResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Record Device Heartbeat",
+    description="Update device last_seen timestamp, mark ONLINE, and update sensor_status independently.",
+)
+def device_heartbeat(
+    device_id: str = Path(..., description="Unique string identifier of the device"),
+    payload: DeviceHeartbeatRequest = DeviceHeartbeatRequest(),
+    x_device_token: Optional[str] = Header(default=None, alias="X-Device-Token"),
+    x_gateway_token: Optional[str] = Header(default=None, alias="X-Gateway-Token"),
+    db: Session = Depends(get_db),
+) -> DeviceHeartbeatResponse:
+    device = DeviceService.get_device_by_device_id(db=db, device_id=device_id)
+    if device.device_token_hash:
+        valid_device = DeviceService.verify_device_token(device, x_device_token)
+        valid_gateway = bool(settings.GATEWAY_TOKEN and x_gateway_token == settings.GATEWAY_TOKEN)
+        if not (valid_device or valid_gateway):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or missing X-Device-Token for device heartbeat.",
+            )
+    return DeviceService.record_heartbeat(db=db, device_id=device_id, payload=payload)
+
+
+@router.post(
+    "/{device_id}/disconnect",
+    response_model=DeviceResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Disconnect Device",
+    description="Explicitly mark a device OFFLINE and record a disconnection event.",
+)
+def disconnect_device(
+    device_id: str = Path(..., description="Unique string identifier of the device"),
+    db: Session = Depends(get_db),
+) -> DeviceResponse:
+    device = DeviceService.disconnect_device(db=db, device_id=device_id)
+    return DeviceResponse.model_validate(device)
+
+
+@router.get(
+    "/{device_id}/config",
+    response_model=DeviceConfigSchema,
+    status_code=status.HTTP_200_OK,
+    summary="Get Device Configuration",
+)
+def get_device_config(
+    device_id: str = Path(..., description="Unique string identifier of the device"),
+    db: Session = Depends(get_db),
+) -> DeviceConfigSchema:
+    return DeviceService.get_device_config(db=db, device_id=device_id)
+
+
+@router.put(
+    "/{device_id}/config",
+    response_model=DeviceConfigSchema,
+    status_code=status.HTTP_200_OK,
+    summary="Update Device Configuration",
+)
+def update_device_config(
+    config: DeviceConfigSchema,
+    device_id: str = Path(..., description="Unique string identifier of the device"),
+    db: Session = Depends(get_db),
+) -> DeviceConfigSchema:
+    return DeviceService.update_device_config(db=db, device_id=device_id, config=config)
+
+
+@router.get(
+    "/{device_id}/history",
+    response_model=List[DeviceConnectionHistoryItem],
+    status_code=status.HTTP_200_OK,
+    summary="Get Device Connection History",
+)
+def get_device_connection_history(
+    device_id: str = Path(..., description="Unique string identifier of the device"),
+    limit: int = Query(default=50, ge=1, le=500),
+    db: Session = Depends(get_db),
+) -> List[DeviceConnectionHistoryItem]:
+    items = DeviceService.get_connection_history(db=db, device_id=device_id, limit=limit)
+    return [DeviceConnectionHistoryItem.model_validate(i) for i in items]

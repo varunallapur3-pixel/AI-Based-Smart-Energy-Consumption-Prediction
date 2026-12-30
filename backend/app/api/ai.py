@@ -127,3 +127,31 @@ def get_model_status(
     Check model training status and metrics for a device.
     """
     return AIService.get_model_status(db=db, device_id=device_id)
+
+
+@router.get(
+    "/predictions/history/{device_id}",
+    status_code=status.HTTP_200_OK,
+    summary="Get Persisted Prediction History",
+    description="Retrieve historical forecast runs persisted in the database for a device.",
+)
+def get_prediction_history(
+    device_id: str = Path(..., description="Unique string identifier of the target device"),
+    limit: int = Query(default=20, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    return AIService.get_prediction_history(db=db, device_id=device_id, limit=limit)
+
+
+@router.get(
+    "/alerts/{device_id}",
+    status_code=status.HTTP_200_OK,
+    summary="Evaluate Rule-Based Threshold Alerts",
+    description="Evaluate deterministic over-voltage, over-current, and high-power alerts (distinct from ML anomalies).",
+)
+def get_rule_based_alerts(
+    device_id: str = Path(..., description="Unique string identifier of the target device"),
+    limit: int = Query(default=50, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    return AIService.evaluate_rule_based_alerts(db=db, device_id=device_id, limit=limit)

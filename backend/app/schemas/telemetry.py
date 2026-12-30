@@ -1,8 +1,8 @@
 import math
 from datetime import datetime
-from typing import Optional, List
-from pydantic import BaseModel, Field, ConfigDict, field_validator
-from app.models.device import DeviceType
+from typing import Optional, List, Any, Dict
+from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
+from app.models.device import DeviceType, SensorStatus
 
 
 # Alias SourceType to DeviceType for domain consistency
@@ -17,18 +17,23 @@ class TelemetryBase(BaseModel):
     """
     voltage_v: float = Field(
         ...,
-        description="Measured line/phase voltage in Volts (RMS). Must be non-negative and finite.",
-        examples=[230.5],
+        description="Measured line/bus voltage in Volts. Must be non-negative and finite.",
+        examples=[5.02],
+    )
+    shunt_voltage_mv: Optional[float] = Field(
+        default=None,
+        description="Measured INA219 shunt voltage in millivolts (mV). Must be finite when provided.",
+        examples=[12.4],
     )
     current_a: float = Field(
         ...,
-        description="Measured current in Amperes (RMS). Must be non-negative and finite.",
-        examples=[4.2],
+        description="Measured current in Amperes. Must be non-negative and finite.",
+        examples=[0.25],
     )
     power_w: float = Field(
         ...,
         description="Active real power in Watts. Must be non-negative and finite.",
-        examples=[968.1],
+        examples=[1.25],
     )
     power_factor: Optional[float] = Field(
         default=None,
@@ -50,6 +55,12 @@ class TelemetryBase(BaseModel):
         max_length=64,
         description="Originating sensor hardware model (e.g. INA219, PZEM-004T, SIMULATED).",
         examples=["INA219"],
+    )
+    sensor_status: Optional[str] = Field(
+        default="OK",
+        max_length=24,
+        description="Sensor health status reported with the reading (OK, SENSOR_ERROR, DISCONNECTED).",
+        examples=["OK"],
     )
     measurement_type: Optional[str] = Field(
         default=None,
@@ -110,6 +121,26 @@ class TelemetryBase(BaseModel):
             return upper
         return v
 
+    @field_validator("shunt_voltage_mv")
+    @classmethod
+    def validate_shunt_voltage(cls, v: Optional[float]) -> Optional[float]:
+        if v is not None:
+            if not math.isfinite(v):
+                raise ValueError("shunt_voltage_mv must be a finite numerical value.")
+            return float(v)
+        return v
+
+    @field_validator("sensor_status")
+    @classmethod
+    def validate_sensor_status(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            upper = v.strip().upper()
+            valid = {s.value for s in SensorStatus}
+            if upper not in valid:
+                raise ValueError(f"sensor_status must be one of {sorted(valid)}.")
+            return upper
+        return "OK"
+
     @field_validator("frequency_hz", "energy_kwh")
     @classmethod
     def validate_optional_finite(cls, v: Optional[float], info) -> Optional[float]:
@@ -126,14 +157,30 @@ class TelemetryCreate(TelemetryBase):
     """
     Ingestion request payload schema for POST /api/telemetry.
     Requires device_id of a registered device.
+    Accepts either standard (voltage_v, current_a, power_w) or INA219 native units
+    (bus_voltage_v, shunt_voltage_mv, current_ma, power_mw).
     """
     device_id: str = Field(
         ...,
         min_length=1,
         max_length=64,
         description="Unique string identifier of the originating device node.",
-        examples=["SIM-INCOMER-01"],
+        examples=["ESP32_INA219_01"],
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_ina219_units(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        d: Dict[str, Any] = dict(data)
+        if "voltage_v" not in d and "bus_voltage_v" in d and d["bus_voltage_v"] is not None:
+            d["voltage_v"] = d["bus_voltage_v"]
+        if "current_a" not in d and "current_ma" in d and d["current_ma"] is not None:
+            d["current_a"] = float(d["current_ma"]) / 1000.0
+        if "power_w" not in d and "power_mw" in d and d["power_mw"] is not None:
+            d["power_w"] = float(d["power_mw"]) / 1000.0
+        return d
 
     @field_validator("device_id")
     @classmethod
@@ -141,16 +188,6 @@ class TelemetryCreate(TelemetryBase):
         v_stripped = v.strip()
         if not v_stripped:
             raise ValueError("device_id cannot be blank or empty whitespace.")
-        return v_stripped
-
-    @field_validator("measurement_type")
-    @classmethod
-    def validate_measurement_type(cls, v: Optional[str]) -> Optional[str]:
-        if v is not None:
-            upper = v.strip().upper()
-            if upper not in ("DC", "AC"):
-                raise ValueError("measurement_type must be 'DC' or 'AC'.")
-            return upper
         return v_stripped
 
 

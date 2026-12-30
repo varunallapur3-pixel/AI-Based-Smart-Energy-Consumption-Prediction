@@ -2,8 +2,10 @@ from datetime import datetime, timezone
 from typing import Optional, List
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
-from app.models.device import Device, DeviceType, DeviceStatus
+from app.core.logging import logger
+from app.models.device import Device, DeviceType, DeviceStatus, SensorStatus
 from app.models.telemetry import Telemetry
+from app.services.device_service import DeviceService
 from app.schemas.telemetry import (
     TelemetryCreate,
     SourceType,
@@ -60,6 +62,34 @@ class TelemetryService:
         else:
             reading_timestamp = datetime.now(timezone.utc)
 
+        # Handle sensor error / disconnection without storing fake 0.0 readings
+        incoming_sensor_status = (telemetry_in.sensor_status or SensorStatus.OK.value).upper()
+        if incoming_sensor_status in (SensorStatus.SENSOR_ERROR.value, SensorStatus.DISCONNECTED.value):
+            prev_sensor = device.sensor_status
+            device.last_seen = reading_timestamp
+            device.updated_at = datetime.now(timezone.utc)
+            if resolved_source == DeviceType.PHYSICAL.value:
+                device.status = DeviceStatus.ONLINE.value
+            device.sensor_status = incoming_sensor_status
+            if prev_sensor != incoming_sensor_status:
+                DeviceService.record_connection_event(
+                    db,
+                    device,
+                    f"SENSOR_{incoming_sensor_status}",
+                    detail="Telemetry rejected because sensor reported error/disconnection",
+                )
+            db.commit()
+            logger.warning(
+                f"Rejected telemetry for '{device.device_id}': sensor_status={incoming_sensor_status}"
+            )
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Sensor on device '{device.device_id}' reported {incoming_sensor_status}. "
+                    "Reading not stored to prevent invalid data."
+                ),
+            )
+
         # Duplicate packet detection using (device_id, sequence_id) when provided
         if telemetry_in.sequence_id is not None:
             existing = (
@@ -82,12 +112,14 @@ class TelemetryService:
         db_telemetry = Telemetry(
             device_id=device.device_id,
             voltage_v=telemetry_in.voltage_v,
+            shunt_voltage_mv=telemetry_in.shunt_voltage_mv,
             current_a=telemetry_in.current_a,
             power_w=telemetry_in.power_w,
             power_factor=telemetry_in.power_factor,
             frequency_hz=telemetry_in.frequency_hz,
             energy_kwh=telemetry_in.energy_kwh,
             sensor_model=telemetry_in.sensor_model,
+            sensor_status=incoming_sensor_status,
             measurement_type=resolved_measurement,
             sequence_id=telemetry_in.sequence_id,
             rssi_dbm=telemetry_in.rssi_dbm,
@@ -97,11 +129,22 @@ class TelemetryService:
 
         db.add(db_telemetry)
 
-        # Update last_seen and ONLINE status on originating device
+        # Update last_seen, sensor_status, and ONLINE status on originating device
+        prev_status = device.status
+        prev_sensor = device.sensor_status
         device.last_seen = reading_timestamp
         device.updated_at = datetime.now(timezone.utc)
+        device.sensor_status = incoming_sensor_status
         if resolved_source == DeviceType.PHYSICAL.value:
             device.status = DeviceStatus.ONLINE.value
+            if prev_status != DeviceStatus.ONLINE.value:
+                DeviceService.record_connection_event(
+                    db, device, "ONLINE", detail="Device online via physical telemetry"
+                )
+        if prev_sensor != incoming_sensor_status:
+            DeviceService.record_connection_event(
+                db, device, f"SENSOR_{incoming_sensor_status}", detail="Sensor operational"
+            )
 
         db.commit()
         db.refresh(db_telemetry)
@@ -118,6 +161,33 @@ class TelemetryService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Telemetry reading with id '{reading_id}' not found.",
+            )
+        return reading
+
+    @staticmethod
+    def get_latest_telemetry(db: Session, device_id: Optional[str] = None) -> Telemetry:
+        """
+        Retrieve the most recent telemetry reading (optionally filtered by device_id).
+        Raises HTTP 404 if no reading exists (or if device does not exist).
+        """
+        if device_id:
+            DeviceService.get_device_by_device_id(db, device_id)
+            reading = (
+                db.query(Telemetry)
+                .filter(Telemetry.device_id == device_id)
+                .order_by(Telemetry.timestamp.desc(), Telemetry.id.desc())
+                .first()
+            )
+        else:
+            reading = (
+                db.query(Telemetry)
+                .order_by(Telemetry.timestamp.desc(), Telemetry.id.desc())
+                .first()
+            )
+        if not reading:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No telemetry readings found.",
             )
         return reading
 

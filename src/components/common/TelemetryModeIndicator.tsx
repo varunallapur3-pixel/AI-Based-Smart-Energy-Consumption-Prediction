@@ -10,8 +10,14 @@ export const TelemetryModeIndicator: React.FC<TelemetryModeIndicatorProps> = ({
   className = '',
   showToggle = true,
 }) => {
-  const { streamMode, setStreamMode } = useTelemetry();
+  const { streamMode, setStreamMode, hardwareState } = useTelemetry();
   const isLive = streamMode === 'LIVE';
+  const isConnected = hardwareState === 'CONNECTED';
+  const statusText = isConnected
+    ? 'REAL HARDWARE DATA'
+    : streamMode === 'SIMULATION'
+    ? 'SIMULATED TEST DATA'
+    : 'NO DATA AVAILABLE';
 
   return (
     <div className={`flex items-center gap-2 ${className}`}>
@@ -48,13 +54,17 @@ export const TelemetryModeIndicator: React.FC<TelemetryModeIndicatorProps> = ({
       ) : (
         <div
           className={`flex items-center gap-1.5 px-2.5 py-1 rounded font-mono font-label-sm text-label-sm border ${
-            isLive
+            isConnected
               ? 'bg-primary/10 text-primary border-primary/20'
-              : 'bg-tertiary/10 text-tertiary border-tertiary/20'
+              : streamMode === 'SIMULATION'
+              ? 'bg-tertiary/10 text-tertiary border-tertiary/20'
+              : 'bg-surface-container-high text-outline border-white/10'
           }`}
         >
-          <span className="material-symbols-outlined text-sm">{isLive ? 'bolt' : 'tune'}</span>
-          <span>{isLive ? 'LIVE HARDWARE (ESP32-GW)' : 'SYNTHETIC SIMULATION'}</span>
+          <span className="material-symbols-outlined text-sm">
+            {isConnected ? 'bolt' : streamMode === 'SIMULATION' ? 'tune' : 'sensors_off'}
+          </span>
+          <span>{statusText}</span>
         </div>
       )}
     </div>
